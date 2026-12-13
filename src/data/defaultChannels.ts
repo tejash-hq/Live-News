@@ -1,0 +1,480 @@
+import type { NewsChannel } from '../types/channel';
+import { parseYouTubeSource } from '../utils/youtube';
+
+export const DEFAULT_CHANNELS: NewsChannel[] = [
+  {
+    id: 'al-jazeera-english',
+    name: 'Al Jazeera English',
+    handle: '@aljazeeraenglish',
+    category: 'Global',
+    sourceInput: 'UCNye-wNBqNL5ZzHSJj3l8Bg',
+    defaultHeadline: 'Al Jazeera English | Live Breaking News & Global Coverage',
+    verified: true,
+    brandMark: {
+      shortCode: 'AJ',
+      bg: '#1c1506',
+      fg: '#f5b324',
+      accent: '#d99100',
+      style: 'al-jazeera',
+    },
+  },
+  {
+    id: 'reuters',
+    name: 'Reuters',
+    handle: '@Reuters',
+    category: 'Global',
+    sourceInput: 'UChqUTb7kYRX8-EiaN3XFrSQ',
+    defaultHeadline: 'Reuters Live | World Headlines, Markets & Breaking Briefings',
+    verified: true,
+    brandMark: {
+      shortCode: 'R',
+      bg: '#1c0f06',
+      fg: '#ff8000',
+      accent: '#ff8000',
+      style: 'reuters',
+    },
+  },
+  {
+    id: 'wion',
+    name: 'WION',
+    handle: '@WION',
+    category: 'Global',
+    sourceInput: 'UC_gUM8rL-Lrg6O3adPW9K1g',
+    defaultHeadline: 'WION Live TV | World Is One Global News & Geopolitics',
+    verified: true,
+    brandMark: {
+      shortCode: 'W',
+      bg: '#061922',
+      fg: '#38bdf8',
+      accent: '#0ea5e9',
+      style: 'wion',
+    },
+  },
+  {
+    id: 'sky-news',
+    name: 'Sky News',
+    handle: '@SkyNews',
+    category: 'Global',
+    sourceInput: 'UCoMdktPbSTixAyNGwb-UYkQ',
+    defaultHeadline: 'Sky News Live | Breaking UK & World News 24/7',
+    verified: true,
+    brandMark: {
+      shortCode: 'SK',
+      bg: '#24070a',
+      fg: '#ffffff',
+      accent: '#dc2626',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'dw-news',
+    name: 'DW News',
+    handle: '@dwnews',
+    category: 'Global',
+    sourceInput: 'UCknLrEdhRCp1aegoMqRaCZg',
+    defaultHeadline: 'DW News Live | Breaking International News & Analysis from Germany',
+    verified: true,
+    brandMark: {
+      shortCode: 'DW',
+      bg: '#071629',
+      fg: '#38bdf8',
+      accent: '#0284c7',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'france-24-english',
+    name: 'France 24 English',
+    handle: '@France24_en',
+    category: 'Global',
+    sourceInput: 'UCQfwfsi5VrQ8yKZ-UWmAEFg',
+    defaultHeadline: 'France 24 English Live | International Breaking News 24/7',
+    verified: true,
+    brandMark: {
+      shortCode: 'F24',
+      bg: '#06182c',
+      fg: '#ffffff',
+      accent: '#0ea5e9',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'cna',
+    name: 'CNA',
+    handle: '@channelnewsasia',
+    category: 'Global',
+    sourceInput: 'UCo8bcnLyZH8tBIH9V1mLgqQ',
+    defaultHeadline: 'CNA Live | Asia & World Breaking News from Singapore',
+    verified: true,
+    brandMark: {
+      shortCode: 'CNA',
+      bg: '#26080b',
+      fg: '#ffffff',
+      accent: '#e11d48',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'cnbc-tv18',
+    name: 'CNBC-TV18',
+    handle: '@cnbctv18',
+    category: 'Business',
+    sourceInput: 'UCmRbHAgG2bB5w7u3qQjZ82w',
+    defaultHeadline: 'CNBC-TV18 Live | Sensex, Nifty, Earnings & Indian Business Desk',
+    verified: true,
+    brandMark: {
+      shortCode: '18',
+      bg: '#091529',
+      fg: '#ffffff',
+      accent: '#3b82f6',
+      style: 'cnbc',
+    },
+  },
+  {
+    id: 'bloomberg-television',
+    name: 'Bloomberg Television',
+    handle: '@markets',
+    category: 'Business',
+    sourceInput: 'UCIALMKvObZNtJ6AmdCLP7Lg',
+    defaultHeadline: 'Bloomberg Television Live | Global Markets, Finance & Economy',
+    verified: true,
+    brandMark: {
+      shortCode: 'BB',
+      bg: '#0d0e11',
+      fg: '#ffffff',
+      accent: '#3b82f6',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'et-now',
+    name: 'ET Now',
+    handle: '@ETNow',
+    category: 'Business',
+    sourceInput: 'UCI_mwTKUhicNzFrhm33MzBQ',
+    defaultHeadline: 'ET Now Live | Indian Stock Market, Business & Economy News',
+    verified: true,
+    brandMark: {
+      shortCode: 'ET',
+      bg: '#230b08',
+      fg: '#fb923c',
+      accent: '#f97316',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'ndtv-profit',
+    name: 'NDTV Profit',
+    handle: '@NDTVProfitIndia',
+    category: 'Business',
+    sourceInput: 'UC3uJIdRFTGgLWrUziaHbzrg',
+    defaultHeadline: 'NDTV Profit Live | Indian Markets, Economy & Corporate News',
+    verified: true,
+    brandMark: {
+      shortCode: 'NP',
+      bg: '#062016',
+      fg: '#34d399',
+      accent: '#10b981',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'ndtv-24x7',
+    name: 'NDTV',
+    handle: '@NDTV',
+    category: 'India',
+    sourceInput: 'UCZFMm1mMw0F81Z37aaEzTUA',
+    defaultHeadline: 'NDTV 24x7 Live | India Breaking News, Parliament & Top Stories',
+    verified: true,
+    brandMark: {
+      shortCode: 'ND',
+      bg: '#23080b',
+      fg: '#ffffff',
+      accent: '#e11d48',
+      style: 'ndtv',
+    },
+  },
+  {
+    id: 'india-today',
+    name: 'India Today',
+    handle: '@indiatoday',
+    category: 'India',
+    sourceInput: 'UCYPvAwZP8pZhSMW8qs7cVCw',
+    defaultHeadline: 'India Today Live TV | Breaking National & World Headlines 24x7',
+    verified: true,
+    brandMark: {
+      shortCode: 'IT',
+      bg: '#270709',
+      fg: '#ffffff',
+      accent: '#ef4444',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'cnn-news18',
+    name: 'CNN-News18',
+    handle: '@cnnnews18',
+    category: 'India',
+    sourceInput: 'UCef1-8eOpJgud7szVPlZQAQ',
+    defaultHeadline: 'CNN-News18 Live | India Breaking News, Politics & Global Desk',
+    verified: true,
+    brandMark: {
+      shortCode: 'N18',
+      bg: '#24070c',
+      fg: '#ffffff',
+      accent: '#dc2626',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'dd-india',
+    name: 'DD India',
+    handle: '@DDIndia',
+    category: 'India',
+    sourceInput: 'UCGDQNvybfDDeGTf4GtigXaw',
+    defaultHeadline: 'DD India 24x7 Live | Public Broadcast National & International Desk',
+    verified: true,
+    brandMark: {
+      shortCode: 'DD',
+      bg: '#0b1829',
+      fg: '#fb923c',
+      accent: '#f97316',
+      style: 'dd',
+    },
+  },
+  {
+    id: 'times-now',
+    name: 'Times Now',
+    handle: '@TimesNow',
+    category: 'India',
+    sourceInput: 'UC6RJ7-PaXg6TIH2BzZfTV7w',
+    defaultHeadline: 'Times Now Live | National Primetime Debates & Latest India Updates',
+    verified: true,
+    brandMark: {
+      shortCode: 'TN',
+      bg: '#26080b',
+      fg: '#f87171',
+      accent: '#dc2626',
+      style: 'times-now',
+    },
+  },
+  {
+    id: 'republic-world',
+    name: 'Republic World',
+    handle: '@RepublicWorld',
+    category: 'India',
+    sourceInput: 'UCwqusr8YDwM-3mEYTDeJHzw',
+    defaultHeadline: 'Republic World Live | Breaking India News, Debates & Top Headlines',
+    verified: true,
+    brandMark: {
+      shortCode: 'RW',
+      bg: '#28070a',
+      fg: '#ffffff',
+      accent: '#dc2626',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'firstpost',
+    name: 'Firstpost',
+    handle: '@Firstpost',
+    category: 'India',
+    sourceInput: 'UCz8QaiQxApLq8sLNcszYyJw',
+    defaultHeadline: 'Firstpost Live | Vantage, India & Global Geopolitics Coverage',
+    verified: true,
+    brandMark: {
+      shortCode: 'FP',
+      bg: '#1c1206',
+      fg: '#fbbf24',
+      accent: '#f59e0b',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'mirror-now',
+    name: 'Mirror Now',
+    handle: '@mirrornow',
+    category: 'India',
+    sourceInput: 'UCWCEYVwSqr7Epo6sSCfUgiw',
+    defaultHeadline: 'Mirror Now Live | Civic Issues, Breaking India News & Debates',
+    verified: true,
+    brandMark: {
+      shortCode: 'MN',
+      bg: '#0b1829',
+      fg: '#60a5fa',
+      accent: '#2563eb',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'polimer-news',
+    name: 'Polimer News',
+    handle: '@PolimerNews',
+    category: 'Regional',
+    sourceInput: 'UC8Z-VjXBtDJTvq6aqkIskPg',
+    defaultHeadline: 'Polimer News Live | Tamil Nadu 24x7 Breaking News & Headlines',
+    verified: true,
+    brandMark: {
+      shortCode: 'PN',
+      bg: '#1f0b14',
+      fg: '#fbbf24',
+      accent: '#e11d48',
+      style: 'polimer',
+    },
+  },
+  {
+    id: 'news7-tamil',
+    name: 'News7 Tamil',
+    handle: '@news7tamil',
+    category: 'Regional',
+    sourceInput: 'UCGyZswzm4G-wEfRQHgMSAuw',
+    defaultHeadline: 'News7 Tamil Live | Chennai, Tamil Nadu & South India Live Desk',
+    verified: true,
+    brandMark: {
+      shortCode: 'N7',
+      bg: '#081b26',
+      fg: '#60a5fa',
+      accent: '#2563eb',
+      style: 'news7',
+    },
+  },
+  {
+    id: 'puthiyathalaimurai-tv',
+    name: 'PuthiyathalaimuraiTV',
+    handle: '@PuthiyaThalaimuraiTV',
+    category: 'Regional',
+    sourceInput: 'UCmyKnNRH0wH-r8I-ceP-dsg',
+    defaultHeadline: 'PuthiyathalaimuraiTV Live | Tamil Nadu 24x7 News & Live Updates',
+    verified: true,
+    brandMark: {
+      shortCode: 'PT',
+      bg: '#260909',
+      fg: '#fca5a5',
+      accent: '#dc2626',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'thanthi-tv',
+    name: 'Thanthi TV',
+    handle: '@thanthitv',
+    category: 'Regional',
+    sourceInput: 'UC-JFyL0zDFOsPMpuWu39rPA',
+    defaultHeadline: 'Thanthi TV Live | 24x7 Tamil Breaking News & Headlines',
+    verified: true,
+    brandMark: {
+      shortCode: 'TT',
+      bg: '#230b08',
+      fg: '#fdba74',
+      accent: '#ea580c',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'news18-tamil-nadu',
+    name: 'News18 Tamil Nadu',
+    handle: '@News18TamilNadu',
+    category: 'Regional',
+    sourceInput: 'UCat88i6_rELqI_prwvjspRA',
+    defaultHeadline: 'News18 Tamil Nadu Live | 24x7 Tamil News & Regional Coverage',
+    verified: true,
+    brandMark: {
+      shortCode: '18T',
+      bg: '#240812',
+      fg: '#ffffff',
+      accent: '#e11d48',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'newstamil-24x7',
+    name: 'NewsTamil 24X7',
+    handle: '@NewsTamil24X7TV',
+    category: 'Regional',
+    sourceInput: 'UCtbo6_eDG7zEtaOtcSltJkA',
+    defaultHeadline: 'NewsTamil 24X7 Live | Non-Stop Tamil Breaking News Stream',
+    verified: true,
+    brandMark: {
+      shortCode: 'NT',
+      bg: '#081b2c',
+      fg: '#38bdf8',
+      accent: '#0284c7',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'sun-news',
+    name: 'Sun News',
+    handle: '@Sunnewstamil',
+    category: 'Regional',
+    sourceInput: 'UCYlh4lH762HvHt6mmiecyWQ',
+    defaultHeadline: 'Sun News Live | Tamil Nadu 24x7 Breaking News & Top Headlines',
+    verified: true,
+    brandMark: {
+      shortCode: 'SN',
+      bg: '#261405',
+      fg: '#fbbf24',
+      accent: '#f59e0b',
+      style: 'custom',
+    },
+  },
+  {
+    id: 'sathiyam-news',
+    name: 'Sathiyam News',
+    handle: '@SathiyamTV',
+    category: 'Regional',
+    sourceInput: 'UC2ziCMHFPWkFHjocUMXT__Q',
+    defaultHeadline: 'Sathiyam News Live | Tamil 24x7 Live Broadcast & Special Reports',
+    verified: true,
+    brandMark: {
+      shortCode: 'ST',
+      bg: '#0a1c2e',
+      fg: '#93c5fd',
+      accent: '#2563eb',
+      style: 'custom',
+    },
+  },
+];
+
+function getNormalizedChannelKey(sourceInput: string): string {
+  const trimmed = sourceInput.trim();
+  const parsed = parseYouTubeSource(trimmed);
+  if (parsed.kind === 'channel') return parsed.id;
+  if (parsed.kind === 'handle') return parsed.id.toLowerCase();
+  return trimmed;
+}
+
+/**
+ * Merges any newly introduced verified default channels into a user's saved roster,
+ * deduplicating cleanly by both channel `id` and normalized YouTube Channel ID.
+ */
+export function mergeMissingDefaultChannels(existing: NewsChannel[]): {
+  merged: NewsChannel[];
+  addedIds: string[];
+} {
+  const existingIds = new Set(existing.map((c) => c.id));
+  const existingSourceKeys = new Set(existing.map((c) => getNormalizedChannelKey(c.sourceInput)));
+  const addedIds: string[] = [];
+  const next = [...existing];
+
+  for (const def of DEFAULT_CHANNELS) {
+    const defKey = getNormalizedChannelKey(def.sourceInput);
+    if (!existingIds.has(def.id) && !existingSourceKeys.has(defKey)) {
+      next.push(def);
+      existingIds.add(def.id);
+      existingSourceKeys.add(defKey);
+      addedIds.push(def.id);
+    }
+  }
+
+  return { merged: next, addedIds };
+}
+
+export const CUSTOM_ACCENT_PRESETS = [
+  { label: 'Crimson', bg: '#26080b', fg: '#ffffff', accent: '#e11d48' },
+  { label: 'Live Pink', bg: '#240717', fg: '#ffffff', accent: '#f91880' },
+  { label: 'Broadcast Blue', bg: '#081a2c', fg: '#ffffff', accent: '#1d9bf0' },
+  { label: 'Amber Gold', bg: '#211706', fg: '#fbbf24', accent: '#f59e0b' },
+  { label: 'Emerald', bg: '#062016', fg: '#34d399', accent: '#10b981' },
+  { label: 'Violet', bg: '#190e29', fg: '#c4b5fd', accent: '#8b5cf6' },
+];
