@@ -23,6 +23,7 @@ import type {
   WallScaleMode,
 } from '../types/channel';
 import {
+  buildChannelLiveFallbackEmbedUrl,
   buildChannelStreamsTabUrl,
   buildDirectYouTubeUrl,
   buildResolvedVideoEmbedUrl,
@@ -430,22 +431,33 @@ const TVWallTile = memo(function TVWallTile({
         ? resolved.videoId
         : null;
 
+  const isFallbackLive =
+    parsedSource.kind === 'channel' && !activeVideoId && resolved?.status === 'fallback';
+
   const isLoading =
     needsServerResolve &&
     !activeVideoId &&
+    !isFallbackLive &&
     (!resolved || resolved.status === 'idle' || resolved.status === 'loading');
 
-  const isOffline = needsServerResolve && !activeVideoId && resolved?.status === 'offline';
+  const isOffline =
+    needsServerResolve && !activeVideoId && !isFallbackLive && resolved?.status === 'offline';
   const isEmbedBlocked = Boolean(activeVideoId && resolved?.embedBlocked);
-  const effectiveSoloAudio = isSoloAudio && !isOffline && !isEmbedBlocked && Boolean(activeVideoId);
+  const hasActiveStream = Boolean(activeVideoId || isFallbackLive);
+  const effectiveSoloAudio = isSoloAudio && !isOffline && !isEmbedBlocked && hasActiveStream;
 
   const viewerCount = resolved?.viewersText || null;
   const displayTitle = resolved?.title || channel.defaultHeadline;
 
-  const embedUrl = useMemo(
-    () => (activeVideoId && !isEmbedBlocked ? buildResolvedVideoEmbedUrl(activeVideoId) : null),
-    [activeVideoId, isEmbedBlocked],
-  );
+  const embedUrl = useMemo(() => {
+    if (activeVideoId && !isEmbedBlocked) {
+      return buildResolvedVideoEmbedUrl(activeVideoId);
+    }
+    if (isFallbackLive) {
+      return buildChannelLiveFallbackEmbedUrl(parsedSource.id);
+    }
+    return null;
+  }, [activeVideoId, isEmbedBlocked, isFallbackLive, parsedSource.id]);
   const directUrl = useMemo(
     () => buildDirectYouTubeUrl(channel.sourceInput, activeVideoId),
     [channel.sourceInput, activeVideoId],

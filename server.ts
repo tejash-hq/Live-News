@@ -3,12 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  createBlockedResponse,
   createOfflineResponse,
   fetchChannelMetadata,
   isValidChannelIdentifier,
   resolveBatchChannels,
   resolveChannelLiveStream,
-} from './server/youtubeResolver';
+} from './server/youtubeResolver.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -43,10 +44,13 @@ async function startServer() {
 
     try {
       const result = await resolveChannelLiveStream(rawChannelId, rawChannelName, bypassCache);
-      res.setHeader('Cache-Control', bypassCache ? 'no-store' : 'public, max-age=60');
+      res.setHeader(
+        'Cache-Control',
+        bypassCache || result.resolverBlocked ? 'no-store' : 'public, max-age=60',
+      );
       res.json(result);
     } catch {
-      res.status(502).json(createOfflineResponse());
+      res.status(502).json(createBlockedResponse());
     }
   });
 

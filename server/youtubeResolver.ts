@@ -25,6 +25,7 @@ export interface ResolvedLiveResponse {
   title: string | null;
   viewersText: string | null;
   embedBlocked?: boolean;
+  resolverBlocked?: boolean;
 }
 
 export interface ChannelMetaResult {
@@ -61,6 +62,18 @@ export function createOfflineResponse(): ResolvedLiveResponse {
     title: null,
     viewersText: null,
     embedBlocked: false,
+    resolverBlocked: false,
+  };
+}
+
+export function createBlockedResponse(): ResolvedLiveResponse {
+  return {
+    isLive: false,
+    videoId: null,
+    title: null,
+    viewersText: null,
+    embedBlocked: false,
+    resolverBlocked: true,
   };
 }
 
@@ -588,7 +601,12 @@ function parseStreamsPageHtml(
   };
 }
 
-async function fetchYouTubeHtml(targetUrl: string): Promise<string | null> {
+interface FetchHtmlResult {
+  html: string | null;
+  blocked: boolean;
+}
+
+async function fetchYouTubeHtmlDetailed(targetUrl: string): Promise<FetchHtmlResult> {
   // Enforce strict YouTube HTTPS host allowlist
   const parsed = new URL(targetUrl);
   if (parsed.protocol !== 'https:' || parsed.hostname !== 'www.youtube.com') {
@@ -602,11 +620,42 @@ async function fetchYouTubeHtml(targetUrl: string): Promise<string | null> {
       redirect: 'follow',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
-    return await response.text();
+
+    if (!response.ok) {
+      return { html: null, blocked: response.status !== 404 };
+    }
+
+    if (response.url) {
+      try {
+        const finalHost = new URL(response.url).hostname.toLowerCase();
+        if (
+          finalHost === 'consent.youtube.com' ||
+          finalHost === 'consent.google.com' ||
+          finalHost === 'accounts.google.com'
+        ) {
+          return { html: null, blocked: true };
+        }
+      } catch {
+        // Ignore malformed redirect URL
+      }
+    }
+
+    const html = await response.text();
+    const hasYouTubeData =
+      html.includes('ytInitialData') || html.includes('ytInitialPlayerResponse');
+    if (!hasYouTubeData) {
+      return { html: null, blocked: true };
+    }
+
+    return { html, blocked: false };
   } catch {
-    return null;
+    return { html: null, blocked: true };
   }
+}
+
+async function fetchYouTubeHtml(targetUrl: string): Promise<string | null> {
+  const { html } = await fetchYouTubeHtmlDetailed(targetUrl);
+  return html;
 }
 
 async function fetchChannelLiveStreamUncached(
@@ -623,9 +672,11 @@ async function fetchChannelLiveStreamUncached(
 
   // Step 1: Try /live first
   let embedBlockedCandidate: ResolvedLiveResponse | null = null;
-  const liveHtml = await fetchYouTubeHtml(primaryUrl);
-  if (liveHtml) {
-    const liveResult = parseLivePageHtml(liveHtml);
+  const liveFetch = await fetchYouTubeHtmlDetailed(primaryUrl);
+  let liveLoginBlocked = false;
+
+  if (liveFetch.html) {
+    const liveResult = parseLivePageHtml(liveFetch.html);
     if (liveResult?.isLive && liveResult.videoId) {
       if (liveResult.embedBlocked) {
         // Hold blocked candidate and inspect /streams for an embeddable 24x7 stream
@@ -637,21 +688,30 @@ async function fetchChannelLiveStreamUncached(
           title: liveResult.title,
           viewersText: liveResult.viewersText,
           embedBlocked: false,
+          resolverBlocked: false,
         };
       }
+    } else if (
+      liveFetch.html.includes('"LOGIN_REQUIRED"') ||
+      /confirm you(?:&#39;|'|\\u0027)re not a bot/i.test(liveFetch.html)
+    ) {
+      liveLoginBlocked = true;
     }
   }
 
-  // Step 2: Fallback to /streams when /live is offline, scheduled, or embed-blocked
-  const streamsHtml = await fetchYouTubeHtml(fallbackUrl);
-  if (streamsHtml) {
+  // Step 2: Fallback to /streams when /live is offline, scheduled, blocked, or embed-blocked
+  const streamsFetch = await fetchYouTubeHtmlDetailed(fallbackUrl);
+  if (streamsFetch.html) {
     const streamsResult = parseStreamsPageHtml(
-      streamsHtml,
+      streamsFetch.html,
       channelNameHint,
       embedBlockedCandidate?.videoId,
     );
     if (streamsResult?.isLive && streamsResult.videoId) {
-      return streamsResult;
+      return {
+        ...streamsResult,
+        resolverBlocked: false,
+      };
     }
   }
 
@@ -662,7 +722,19 @@ async function fetchChannelLiveStreamUncached(
       title: embedBlockedCandidate.title,
       viewersText: embedBlockedCandidate.viewersText,
       embedBlocked: true,
+      resolverBlocked: false,
     };
+  }
+
+  const streamsUnusable =
+    streamsFetch.blocked ||
+    !streamsFetch.html ||
+    (!streamsFetch.html.includes('tabRenderer') &&
+      !streamsFetch.html.includes('videoRenderer') &&
+      !streamsFetch.html.includes('lockupViewModel'));
+
+  if ((liveFetch.blocked || liveLoginBlocked) && streamsUnusable) {
+    return createBlockedResponse();
   }
 
   return createOfflineResponse();
@@ -719,7 +791,9 @@ export async function resolveChannelLiveStream(
     rawChannelName,
   )
     .then((result) => {
-      setCachedResult(cacheKey, result);
+      if (!result.resolverBlocked) {
+        setCachedResult(cacheKey, result);
+      }
       return result;
     })
     .finally(() => {
@@ -771,7 +845,7 @@ export async function resolveBatchChannels(
             bypassCache,
           );
         } catch {
-          results[item.channelId] = createOfflineResponse();
+          results[item.channelId] = createBlockedResponse();
         }
       }),
     );

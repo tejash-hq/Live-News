@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { NewsChannel, ResolvedLiveState } from '../types/channel';
 import {
+  buildChannelLiveFallbackEmbedUrl,
   buildChannelStreamsTabUrl,
   buildDirectYouTubeUrl,
   buildResolvedVideoEmbedUrl,
@@ -59,19 +60,29 @@ export const InlinePlayerCard = memo(function InlinePlayerCard({
     return null;
   }, [parsedSource, resolved?.status, resolved?.videoId]);
 
+  const isFallbackLive =
+    parsedSource.kind === 'channel' && !activeVideoId && resolved?.status === 'fallback';
+
   const isLoading =
     needsServerResolve &&
     !activeVideoId &&
+    !isFallbackLive &&
     (!resolved || resolved.status === 'idle' || resolved.status === 'loading');
 
-  const isOffline = needsServerResolve && !activeVideoId && resolved?.status === 'offline';
+  const isOffline =
+    needsServerResolve && !activeVideoId && !isFallbackLive && resolved?.status === 'offline';
   const isEmbedBlocked = Boolean(activeVideoId && resolved?.embedBlocked);
 
-  // Exact required embed format when live videoId is resolved and embeddable
-  const embedUrl = useMemo(
-    () => (activeVideoId && !isEmbedBlocked ? buildResolvedVideoEmbedUrl(activeVideoId) : null),
-    [activeVideoId, isEmbedBlocked],
-  );
+  // Exact required embed format when live videoId is resolved or UC fallback live embed is active
+  const embedUrl = useMemo(() => {
+    if (activeVideoId && !isEmbedBlocked) {
+      return buildResolvedVideoEmbedUrl(activeVideoId);
+    }
+    if (isFallbackLive) {
+      return buildChannelLiveFallbackEmbedUrl(parsedSource.id);
+    }
+    return null;
+  }, [activeVideoId, isEmbedBlocked, isFallbackLive, parsedSource.id]);
 
   const directYouTubeUrl = useMemo(
     () => buildDirectYouTubeUrl(channel.sourceInput, activeVideoId),
@@ -89,7 +100,7 @@ export const InlinePlayerCard = memo(function InlinePlayerCard({
   useEffect(() => {
     setIsMuted(true);
     isMutedRef.current = true;
-  }, [channel.id, activeVideoId]);
+  }, [channel.id, embedUrl]);
 
   const handleIframeLoad = () => {
     const iframe = iframeRef.current;

@@ -47,7 +47,7 @@ export interface ParsedYouTubeSource {
 }
 
 export interface ResolvedLiveState {
-  status: 'idle' | 'loading' | 'live' | 'offline';
+  status: 'idle' | 'loading' | 'live' | 'fallback' | 'offline';
   videoId: string | null;
   title: string | null;
   viewersText: string | null;

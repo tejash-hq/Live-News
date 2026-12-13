@@ -149,6 +149,18 @@ export function buildResolvedVideoEmbedUrl(videoId: string): string {
 }
 
 /**
+ * Builds YouTube's official channel live stream embed URL for UC... channels
+ * when the server-side resolver is blocked or unreachable.
+ */
+export function buildChannelLiveFallbackEmbedUrl(ucChannelId: string): string {
+  const originSuffix =
+    typeof window !== 'undefined' && window.location?.origin
+      ? `&origin=${encodeURIComponent(window.location.origin)}`
+      : '';
+  return `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(ucChannelId)}&autoplay=1&mute=1&enablejsapi=1&playsinline=1&rel=0${originSuffix}`;
+}
+
+/**
  * Direct external YouTube watch/live URL for pop-out or embed-blocked fallback.
  */
 export function buildDirectYouTubeUrl(
@@ -198,9 +210,28 @@ export interface ServerResolveResult {
   title: string | null;
   viewersText: string | null;
   embedBlocked: boolean;
+  resolverBlocked: boolean;
 }
 
-function normalizeServerResolveResult(data: Partial<ServerResolveResult> | undefined): ServerResolveResult {
+export interface ServerBatchResolveResponse {
+  ok: boolean;
+  results: Record<string, ServerResolveResult>;
+}
+
+function createBlockedClientResult(): ServerResolveResult {
+  return {
+    isLive: false,
+    videoId: null,
+    title: null,
+    viewersText: null,
+    embedBlocked: false,
+    resolverBlocked: true,
+  };
+}
+
+function normalizeServerResolveResult(
+  data: Partial<ServerResolveResult> | undefined,
+): ServerResolveResult {
   if (!data) {
     return {
       isLive: false,
@@ -208,6 +239,7 @@ function normalizeServerResolveResult(data: Partial<ServerResolveResult> | undef
       title: null,
       viewersText: null,
       embedBlocked: false,
+      resolverBlocked: false,
     };
   }
   const videoId =
@@ -221,6 +253,7 @@ function normalizeServerResolveResult(data: Partial<ServerResolveResult> | undef
         ? data.viewersText.trim()
         : null,
     embedBlocked: Boolean(data.embedBlocked),
+    resolverBlocked: Boolean(data.resolverBlocked),
   };
 }
 
@@ -240,12 +273,12 @@ export async function resolveLiveViaServer(
   try {
     const res = await fetch(`/api/resolve-live?${params.toString()}`);
     if (!res.ok) {
-      return normalizeServerResolveResult(undefined);
+      return createBlockedClientResult();
     }
     const data = (await res.json()) as Partial<ServerResolveResult>;
     return normalizeServerResolveResult(data);
   } catch {
-    return normalizeServerResolveResult(undefined);
+    return createBlockedClientResult();
   }
 }
 
@@ -255,8 +288,8 @@ export async function resolveLiveViaServer(
 export async function resolveLiveBatchViaServer(
   items: Array<{ channelId: string; channelName: string }>,
   refresh = false,
-): Promise<Record<string, ServerResolveResult>> {
-  if (items.length === 0) return {};
+): Promise<ServerBatchResolveResponse> {
+  if (items.length === 0) return { ok: true, results: {} };
 
   try {
     const res = await fetch('/api/resolve-live-batch', {
@@ -264,7 +297,7 @@ export async function resolveLiveBatchViaServer(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items, refresh }),
     });
-    if (!res.ok) return {};
+    if (!res.ok) return { ok: false, results: {} };
     const body = (await res.json()) as {
       results?: Record<string, Partial<ServerResolveResult>>;
     };
@@ -273,10 +306,11 @@ export async function resolveLiveBatchViaServer(
       for (const [key, value] of Object.entries(body.results)) {
         normalized[key] = normalizeServerResolveResult(value);
       }
+      return { ok: true, results: normalized };
     }
-    return normalized;
+    return { ok: false, results: {} };
   } catch {
-    return {};
+    return { ok: false, results: {} };
   }
 }
 

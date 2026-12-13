@@ -415,7 +415,12 @@ export default function App() {
           const ch = eligible[0];
           const parsed = parseYouTubeSource(ch.sourceInput);
           const result = await resolveLiveViaServer(parsed.id, ch.name, refresh);
-          const nextStatus = result.isLive && result.videoId ? 'live' : 'offline';
+          const nextStatus =
+            result.isLive && result.videoId
+              ? 'live'
+              : result.resolverBlocked && parsed.kind === 'channel'
+                ? 'fallback'
+                : 'offline';
           const nextEmbedBlocked = Boolean(result.embedBlocked);
 
           setResolvedMap((prev) => {
@@ -447,12 +452,13 @@ export default function App() {
           // Single-roundtrip batch resolution (chunked safely at MAX_BATCH_SIZE = 40)
           for (let i = 0; i < eligible.length; i += MAX_BATCH_SIZE) {
             const slice = eligible.slice(i, i + MAX_BATCH_SIZE);
-            const batchItems = slice.map((ch) => ({
-              channelId: parseYouTubeSource(ch.sourceInput).id,
+            const parsedSlice = slice.map((ch) => parseYouTubeSource(ch.sourceInput));
+            const batchItems = slice.map((ch, idx) => ({
+              channelId: parsedSlice[idx].id,
               channelName: ch.name,
             }));
 
-            const batchResults = await resolveLiveBatchViaServer(batchItems, refresh);
+            const batchResponse = await resolveLiveBatchViaServer(batchItems, refresh);
             const resolvedAt = Date.now();
 
             setResolvedMap((prev) => {
@@ -461,19 +467,28 @@ export default function App() {
 
               for (let idx = 0; idx < slice.length; idx += 1) {
                 const ch = slice[idx];
-                const parsedId = batchItems[idx].channelId;
-                const result =
-                  batchResults[parsedId] ??
-                  batchResults[parsedId.toLowerCase()] ?? {
-                    channelId: parsedId,
-                    isLive: false,
-                    videoId: null,
-                    title: null,
-                    viewersText: null,
-                    embedBlocked: false,
-                  };
+                const parsed = parsedSlice[idx];
+                const parsedId = parsed.id;
+                const matchedResult = batchResponse.ok
+                  ? (batchResponse.results[parsedId] ??
+                    batchResponse.results[parsedId.toLowerCase()])
+                  : undefined;
 
-                const nextStatus = result.isLive && result.videoId ? 'live' : 'offline';
+                const result = matchedResult ?? {
+                  isLive: false,
+                  videoId: null,
+                  title: null,
+                  viewersText: null,
+                  embedBlocked: false,
+                  resolverBlocked: true,
+                };
+
+                const nextStatus =
+                  result.isLive && result.videoId
+                    ? 'live'
+                    : result.resolverBlocked && parsed.kind === 'channel'
+                      ? 'fallback'
+                      : 'offline';
                 const nextEmbedBlocked = Boolean(result.embedBlocked);
                 const cur = prev[ch.id];
 
