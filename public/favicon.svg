@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="liveGlow" cx="36.5%" cy="36.5%" r="44%">
+      <stop offset="0%" stop-color="#f91880" stop-opacity="0.32" />
+      <stop offset="100%" stop-color="#f91880" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="#000000" />
+  <rect width="512" height="512" fill="url(#liveGlow)" />
+  <rect
+    x="113"
+    y="113"
+    width="286"
+    height="286"
+    rx="38"
+    fill="#0d0e11"
+    stroke="#282d36"
+    stroke-width="6"
+  />
+  <rect x="151" y="151" width="94" height="94" rx="16" fill="#f91880" />
+  <circle cx="198" cy="198" r="16" fill="#ffffff" />
+  <rect x="267" y="151" width="94" height="94" rx="16" fill="#f2f4f8" />
+  <rect x="151" y="267" width="94" height="94" rx="16" fill="#f2f4f8" />
+  <rect x="267" y="267" width="94" height="94" rx="16" fill="#f2f4f8" />
+</svg>
