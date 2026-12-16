@@ -945,7 +945,7 @@ export function ManageDrawer({
       onClick={onClose}
     >
       <aside
-        className="flex h-full w-full max-w-lg flex-col border-l border-[#1f2428] bg-[#0b0c0e] shadow-2xl"
+        className="flex h-full w-full max-w-lg flex-col border-l border-[#1f2428] bg-[#0b0c0e] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drawer Header */}
@@ -969,7 +969,7 @@ export function ManageDrawer({
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="touch-scroll flex-1 overflow-y-auto px-5 py-5">
           <div className="space-y-4">
             {/* Compact Backup / Restore Setup (JSON) Bar */}
             <div className="rounded-xl border border-[#1f2428] bg-black p-3.5">
@@ -1333,7 +1333,7 @@ export function ManageDrawer({
                   </div>
 
                   {/* Fast Scrollable Multi-Channel Checklist */}
-                  <div className="max-h-60 divide-y divide-[#1f2428]/70 overflow-y-auto">
+                  <div className="touch-scroll max-h-60 divide-y divide-[#1f2428]/70 overflow-y-auto">
                     {pickerFilteredChannels.length === 0 ? (
                       <div className="px-3 py-5 text-center text-xs font-medium text-[#8b949e]">
                         No matching channels.

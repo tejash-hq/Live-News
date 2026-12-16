@@ -70,7 +70,11 @@ async function startServer() {
 
     try {
       const results = await resolveBatchChannels(body.items, bypassCache);
-      res.setHeader('Cache-Control', bypassCache ? 'no-store' : 'public, max-age=60');
+      const hasBlocked = Object.values(results).some((item) => item.resolverBlocked);
+      res.setHeader(
+        'Cache-Control',
+        bypassCache || hasBlocked ? 'no-store' : 'public, max-age=60',
+      );
       res.json({ results });
     } catch {
       res.status(502).json({ results: {} });

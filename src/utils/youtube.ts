@@ -392,7 +392,7 @@ export function sendYouTubeListening(iframe: HTMLIFrameElement | null | undefine
       JSON.stringify({
         event: 'listening',
       }),
-      '*',
+      'https://www.youtube.com',
     );
   } catch {
     // Ignore cross-origin race conditions before iframe loads
@@ -415,7 +415,7 @@ export function sendYouTubeCommand(
         func: command,
         args,
       }),
-      '*',
+      'https://www.youtube.com',
     );
   } catch {
     // Ignore cross-origin race conditions before iframe loads

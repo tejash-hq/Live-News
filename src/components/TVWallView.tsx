@@ -41,12 +41,17 @@ const VIDEO_ASPECT = 16 / 9;
 const MAX_FILL_CROP_SCALE = 1.18;
 const HIBERNATION_GRACE_MS = 2500;
 
+export interface TVWallController {
+  applySoloAudioSync: (channelId: string | null) => void;
+}
+
 interface TVWallViewProps {
   visibleChannels: NewsChannel[];
   wallPreset: WallPreset;
   wallScaleMode: WallScaleMode;
   wallVolume: number;
   isPointerShielded: boolean;
+  isWallFilterOpen?: boolean;
   wallPage: number;
   totalWallPages: number;
   onPageChange: (page: number) => void;
@@ -63,6 +68,7 @@ interface TVWallViewProps {
   onPromoteToMainStage: (channelId: string) => void;
   syncLiveNonce: number;
   tileReloadNonces: Record<string, number>;
+  controllerRef?: React.RefObject<TVWallController | null>;
 }
 
 interface SlotPlacement {
@@ -75,6 +81,7 @@ interface SlotPlacement {
 interface ComputedWallLayout {
   gridStyle: CSSProperties;
   slots: SlotPlacement[];
+  isPortraitScrollable: boolean;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -84,24 +91,25 @@ function clamp(value: number, min: number, max: number): number {
 function getStandardGridDimensions(
   count: number,
   preset: WallPreset,
+  isPortraitViewport: boolean,
 ): { cols: number; rows: number } {
   if (count <= 1) return { cols: 1, rows: 1 };
+  if (count === 2) {
+    return isPortraitViewport ? { cols: 1, rows: 2 } : { cols: 2, rows: 1 };
+  }
   if (preset === '2x2') {
-    if (count === 2) return { cols: 2, rows: 1 };
     return { cols: 2, rows: 2 };
   }
   if (preset === '3x3') {
-    if (count <= 2) return { cols: count, rows: 1 };
     if (count <= 4) return { cols: 2, rows: 2 };
-    if (count <= 6) return { cols: 3, rows: 2 };
+    if (count <= 6) return isPortraitViewport ? { cols: 2, rows: 3 } : { cols: 3, rows: 2 };
     return { cols: 3, rows: 3 };
   }
-  // Auto-Fit All (max 12 per page -> up to 4x3 grid)
-  if (count <= 2) return { cols: count, rows: 1 };
+  // Auto-Fit All (max 12 per page)
   if (count <= 4) return { cols: 2, rows: 2 };
-  if (count <= 6) return { cols: 3, rows: 2 };
+  if (count <= 6) return isPortraitViewport ? { cols: 2, rows: 3 } : { cols: 3, rows: 2 };
   if (count <= 9) return { cols: 3, rows: 3 };
-  return { cols: 4, rows: 3 };
+  return isPortraitViewport ? { cols: 3, rows: 4 } : { cols: 4, rows: 3 };
 }
 
 /**
@@ -117,6 +125,7 @@ function computeWallLayout(
 ): ComputedWallLayout {
   const width = Math.max(1, containerWidth);
   const height = Math.max(1, containerHeight);
+  const isPortraitViewport = width < 768 && height > width;
 
   if (count <= 1) {
     return {
@@ -132,6 +141,37 @@ function computeWallLayout(
           cellHeight: height,
         },
       ],
+      isPortraitScrollable: false,
+    };
+  }
+
+  // Fluid Portrait Phone / Narrow Tablet Adaptation when > 4 tiles are visible:
+  // Clean 16:9 scrollable rows (1 col < 480px, 2 cols 480-767px) instead of squished strips.
+  if (isPortraitViewport && count > 4) {
+    const cols = width < 480 ? 1 : 2;
+    const cellWidth = Math.max(1, width / cols);
+    const rowHeight = Math.max(135, Math.round(cellWidth * (9 / 16)));
+    const rows = Math.ceil(count / cols);
+    const slots: SlotPlacement[] = [];
+
+    for (let idx = 0; idx < count; idx += 1) {
+      const row = Math.floor(idx / cols) + 1;
+      const col = (idx % cols) + 1;
+      slots.push({
+        gridColumn: `${col} / ${col + 1}`,
+        gridRow: `${row} / ${row + 1}`,
+        cellWidth,
+        cellHeight: rowHeight,
+      });
+    }
+
+    return {
+      gridStyle: {
+        gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+        gridTemplateRows: `repeat(${rows}, ${rowHeight}px)`,
+      },
+      slots,
+      isPortraitScrollable: true,
     };
   }
 
@@ -176,6 +216,7 @@ function computeWallLayout(
           gridTemplateRows: `${stageHeight}px repeat(${secondaryRows}, minmax(0, 1fr))`,
         },
         slots,
+        isPortraitScrollable: false,
       };
     }
 
@@ -213,6 +254,7 @@ function computeWallLayout(
           gridTemplateRows: `repeat(${N}, minmax(0, 1fr))`,
         },
         slots,
+        isPortraitScrollable: false,
       };
     }
 
@@ -284,11 +326,12 @@ function computeWallLayout(
         gridTemplateRows: `repeat(${rightRailCount}, minmax(0, 1fr)) ${bottomHeight}px`,
       },
       slots,
+      isPortraitScrollable: false,
     };
   }
 
   // Standard 2x2, 3x3, or Auto-Fit All uniform grid
-  const { cols, rows } = getStandardGridDimensions(count, preset);
+  const { cols, rows } = getStandardGridDimensions(count, preset, isPortraitViewport);
   const cellWidth = Math.max(1, width / cols);
   const cellHeight = Math.max(1, height / rows);
   const slots: SlotPlacement[] = [];
@@ -310,6 +353,7 @@ function computeWallLayout(
       gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
     },
     slots,
+    isPortraitScrollable: false,
   };
 }
 
@@ -353,12 +397,15 @@ interface TVWallTileProps {
   isDropTarget: boolean;
   isDragging: boolean;
   isPointerShielded: boolean;
+  isPortraitScrollable: boolean;
+  isFullscreenWall: boolean;
   reloadNonce: number;
   onRegisterIframe: (channelId: string, el: HTMLIFrameElement | null) => void;
   onSoloAudioClick: (channelId: string) => void;
   onToggleMaximize: (channelId: string) => void;
   onPromoteToMainStage: (channelId: string) => void;
   onRetryChannel: (channelId: string) => void;
+  onTouchRevealTile: (tileEl: HTMLDivElement) => void;
   onDragStart: (e: React.DragEvent, channelId: string) => void;
   onDragOver: (e: React.DragEvent, channelId: string) => void;
   onDragLeave: (e: React.DragEvent, channelId: string) => void;
@@ -381,12 +428,15 @@ const TVWallTile = memo(function TVWallTile({
   isDropTarget,
   isDragging,
   isPointerShielded,
+  isPortraitScrollable,
+  isFullscreenWall,
   reloadNonce,
   onRegisterIframe,
   onSoloAudioClick,
   onToggleMaximize,
   onPromoteToMainStage,
   onRetryChannel,
+  onTouchRevealTile,
   onDragStart,
   onDragOver,
   onDragLeave,
@@ -530,16 +580,29 @@ const TVWallTile = memo(function TVWallTile({
 
   const blockIframePointer = isDragging || isPointerShielded;
 
+  const maximizedTilePositionClass = isMaximized
+    ? isPortraitScrollable
+      ? isFullscreenWall
+        ? 'fixed inset-0 z-40 h-dvh w-screen'
+        : 'fixed inset-x-0 bottom-0 top-[var(--header-h,64px)] z-40'
+      : 'absolute inset-0 z-40 h-full w-full'
+    : 'relative h-full w-full';
+
   return (
     <div
       style={placementStyle}
+      onPointerDown={(e) => {
+        if (e.pointerType === 'touch') {
+          onTouchRevealTile(e.currentTarget);
+        }
+      }}
       onDragOver={(e) => onDragOver(e, channel.id)}
       onDragEnter={(e) => onDragOver(e, channel.id)}
       onDragLeave={(e) => onDragLeave(e, channel.id)}
       onDrop={(e) => onDrop(e, channel.id)}
       className={`wall-tile group overflow-hidden bg-black transition-opacity duration-150 ${
         isBeingDragged ? 'opacity-55' : 'opacity-100'
-      } ${isMaximized ? 'absolute inset-0 z-40 h-full w-full' : 'relative h-full w-full'}`}
+      } ${maximizedTilePositionClass}`}
     >
       {/* Tile Body: Loading | Offline | Embed Blocked | Live YouTube Embed */}
       {isLoading ? (
@@ -698,32 +761,7 @@ const TVWallTile = memo(function TVWallTile({
         </div>
       )}
 
-      {/* Crisp Idle Channel Name Badge (bg-black/90 — zero backdrop-blur GPU shader overhead) */}
-      {!isMaximized && !isOffline && !isLoading && !isEmbedBlocked && (
-        <div
-          className={`pointer-events-none absolute left-2.5 top-2.5 z-20 inline-flex max-w-[85%] items-center gap-2 rounded-full border bg-black/90 px-3 py-1 transition-opacity duration-150 group-hover:opacity-0 ${
-            effectiveSoloAudio ? 'border-[#f91880]' : 'border-white/15'
-          }`}
-        >
-          {slotNumber <= 9 && (
-            <span className="text-[11px] font-bold tabular-nums text-[#8b949e]">
-              #{slotNumber}
-            </span>
-          )}
-          {isFocusMainStage && (
-            <span className="rounded bg-[#f91880]/20 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-[#ff6bb0]">
-              MAIN
-            </span>
-          )}
-          <span className="live-dot-glow h-2 w-2 shrink-0 rounded-full" aria-hidden="true" />
-          <span className="truncate text-sm font-bold text-white">{channel.name}</span>
-          {effectiveSoloAudio && (
-            <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#f91880]" aria-label="Audio active" />
-          )}
-        </div>
-      )}
-
-      {/* Sleek Floating Overlay Bar on Hover (double-click to promote in Focus or toggle Maximize) */}
+      {/* Sleek Floating Overlay Bar on Hover / Touch Reveal (auto-hides after 2s idle cursor) */}
       {!isOffline && !isLoading && !isEmbedBlocked && (
         <div
           onDoubleClick={handleOverlayDoubleClick}
@@ -866,6 +904,7 @@ export function TVWallView({
   wallScaleMode,
   wallVolume,
   isPointerShielded,
+  isWallFilterOpen = false,
   wallPage,
   totalWallPages,
   onPageChange,
@@ -882,8 +921,10 @@ export function TVWallView({
   onPromoteToMainStage,
   syncLiveNonce,
   tileReloadNonces,
+  controllerRef,
 }: TVWallViewProps) {
   const iframeMapRef = useRef<Map<string, HTMLIFrameElement>>(new Map());
+  const wallSectionRef = useRef<HTMLElement | null>(null);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const lastHandledSyncNonceRef = useRef<number>(syncLiveNonce);
 
@@ -901,7 +942,7 @@ export function TVWallView({
 
   // Frame-synced ResizeObserver (rAF-throttled, >= 2px threshold) for pixel-exact 1+N Focus & Fill ratios
   useEffect(() => {
-    const el = gridContainerRef.current;
+    const el = wallSectionRef.current;
     if (!el) return;
 
     let rafId: number | null = null;
@@ -973,10 +1014,140 @@ export function TVWallView({
   const wallVolumeRef = useRef(wallVolume);
   wallVolumeRef.current = wallVolume;
 
-  // Sync YouTube IFrame mute/unMute & volume whenever soloAudioChannelId or visibleChannels changes
+  const maximizedRef = useRef(maximizedChannelId);
+  maximizedRef.current = maximizedChannelId;
+
+  const isHibernatedRef = useRef(false);
+  const pausedByMaximizeRef = useRef(false);
+  const maximizePauseTimerRef = useRef<number | null>(null);
+
+  // Zero-Re-Render 2.0s Idle Cursor & YouTube Hover Chrome Auto-Hide
+  const idleTimerRef = useRef<number | null>(null);
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const isDraggingRef = useRef(isDragging);
+  isDraggingRef.current = isDragging;
+  const isWallFilterOpenRef = useRef(isWallFilterOpen);
+  isWallFilterOpenRef.current = isWallFilterOpen;
+
+  const setIdleDataset = useCallback((idle: boolean) => {
+    const section = wallSectionRef.current;
+    if (!section) return;
+    const nextVal = idle ? 'true' : 'false';
+    if (section.dataset.pointerIdle !== nextVal) {
+      section.dataset.pointerIdle = nextVal;
+    }
+    if (idle) {
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && section.contains(activeEl)) {
+        activeEl.blur();
+      }
+      section.querySelectorAll('[data-touch-revealed="true"]').forEach((node) => {
+        node.removeAttribute('data-touch-revealed');
+      });
+    }
+  }, []);
+
+  const scheduleIdleTimeout = useCallback(() => {
+    if (idleTimerRef.current !== null) {
+      window.clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = null;
+    }
+    if (isDraggingRef.current || isWallFilterOpenRef.current) return;
+    idleTimerRef.current = window.setTimeout(() => {
+      idleTimerRef.current = null;
+      if (isDraggingRef.current || isWallFilterOpenRef.current) return;
+      setIdleDataset(true);
+    }, 2000);
+  }, [setIdleDataset]);
+
+  const wakePointer = useCallback(() => {
+    setIdleDataset(false);
+    scheduleIdleTimeout();
+  }, [setIdleDataset, scheduleIdleTimeout]);
+
   useEffect(() => {
+    const section = wallSectionRef.current;
+    if (!section) return;
+
+    section.dataset.pointerIdle = 'false';
+    scheduleIdleTimeout();
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const prev = lastPointerPosRef.current;
+      const dx = prev ? Math.abs(e.clientX - prev.x) : 999;
+      const dy = prev ? Math.abs(e.clientY - prev.y) : 999;
+      if (e.movementX === 0 && e.movementY === 0 && dx <= 2 && dy <= 2) {
+        return;
+      }
+      lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+      wakePointer();
+    };
+
+    const handleActivity = () => {
+      wakePointer();
+    };
+
+    const handleDocumentMouseLeave = () => {
+      if (isDraggingRef.current || isWallFilterOpenRef.current) return;
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      setIdleDataset(true);
+    };
+
+    section.addEventListener('pointermove', handlePointerMove, { passive: true });
+    section.addEventListener('pointerdown', handleActivity, { passive: true });
+    section.addEventListener('wheel', handleActivity, { passive: true });
+    section.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    document.addEventListener('mouseleave', handleDocumentMouseLeave);
+
+    return () => {
+      section.removeEventListener('pointermove', handlePointerMove);
+      section.removeEventListener('pointerdown', handleActivity);
+      section.removeEventListener('wheel', handleActivity);
+      section.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+      document.removeEventListener('mouseleave', handleDocumentMouseLeave);
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+  }, [scheduleIdleTimeout, setIdleDataset, wakePointer]);
+
+  useEffect(() => {
+    if (isDragging || isWallFilterOpen) {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      setIdleDataset(false);
+    } else {
+      scheduleIdleTimeout();
+    }
+  }, [isDragging, isWallFilterOpen, setIdleDataset, scheduleIdleTimeout]);
+
+  const handleTouchRevealTile = useCallback(
+    (tileEl: HTMLDivElement) => {
+      const section = wallSectionRef.current;
+      if (section) {
+        section.querySelectorAll('[data-touch-revealed="true"]').forEach((node) => {
+          if (node !== tileEl) node.removeAttribute('data-touch-revealed');
+        });
+      }
+      tileEl.setAttribute('data-touch-revealed', 'true');
+      wakePointer();
+    },
+    [wakePointer],
+  );
+
+  // Imperative synchronous Solo Audio helper so keyboard hotkeys (1-9, M/0) execute inside the user gesture window
+  const applySoloAudioSync = useCallback((targetChannelId: string | null) => {
+    soloAudioRef.current = targetChannelId;
     iframeMapRef.current.forEach((iframe, chId) => {
-      if (soloAudioChannelId && chId === soloAudioChannelId) {
+      if (targetChannelId && chId === targetChannelId) {
         sendYouTubeListening(iframe);
         sendYouTubeCommand(iframe, 'unMute');
         sendYouTubeVolume(iframe, wallVolumeRef.current);
@@ -985,7 +1156,22 @@ export function TVWallView({
         sendYouTubeCommand(iframe, 'mute');
       }
     });
-  }, [soloAudioChannelId, visibleChannels]);
+  }, []);
+
+  useEffect(() => {
+    if (!controllerRef) return;
+    controllerRef.current = { applySoloAudioSync };
+    return () => {
+      if (controllerRef.current?.applySoloAudioSync === applySoloAudioSync) {
+        controllerRef.current = null;
+      }
+    };
+  }, [controllerRef, applySoloAudioSync]);
+
+  // Sync YouTube IFrame mute/unMute & volume whenever soloAudioChannelId or visibleChannels changes
+  useEffect(() => {
+    applySoloAudioSync(soloAudioChannelId);
+  }, [soloAudioChannelId, visibleChannels, applySoloAudioSync]);
 
   // Live master volume slider sync for the active Solo Audio tile
   useEffect(() => {
@@ -996,11 +1182,63 @@ export function TVWallView({
     }
   }, [wallVolume, soloAudioChannelId]);
 
+  // Pause hidden sibling decoders 300ms after maximizing a tile; resume + snap to live edge on restore
+  useEffect(() => {
+    if (maximizePauseTimerRef.current !== null) {
+      window.clearTimeout(maximizePauseTimerRef.current);
+      maximizePauseTimerRef.current = null;
+    }
+
+    if (maximizedChannelId) {
+      maximizePauseTimerRef.current = window.setTimeout(() => {
+        maximizePauseTimerRef.current = null;
+        const maxId = maximizedRef.current;
+        if (!maxId || isHibernatedRef.current) return;
+        pausedByMaximizeRef.current = true;
+        iframeMapRef.current.forEach((iframe, chId) => {
+          if (chId === maxId) {
+            sendYouTubeListening(iframe);
+            sendYouTubeCommand(iframe, 'playVideo');
+            if (soloAudioRef.current === chId) {
+              sendYouTubeCommand(iframe, 'unMute');
+              sendYouTubeVolume(iframe, wallVolumeRef.current);
+            } else {
+              sendYouTubeCommand(iframe, 'mute');
+            }
+          } else {
+            sendYouTubeCommand(iframe, 'pauseVideo');
+          }
+        });
+      }, 300);
+    } else if (pausedByMaximizeRef.current) {
+      pausedByMaximizeRef.current = false;
+      if (!isHibernatedRef.current) {
+        iframeMapRef.current.forEach((iframe, chId) => {
+          sendYouTubeListening(iframe);
+          sendYouTubeCommand(iframe, 'playVideo');
+          sendYouTubeSeekToLive(iframe);
+          if (soloAudioRef.current && chId === soloAudioRef.current) {
+            sendYouTubeCommand(iframe, 'unMute');
+            sendYouTubeVolume(iframe, wallVolumeRef.current);
+          } else {
+            sendYouTubeCommand(iframe, 'mute');
+          }
+        });
+      }
+    }
+
+    return () => {
+      if (maximizePauseTimerRef.current !== null) {
+        window.clearTimeout(maximizePauseTimerRef.current);
+        maximizePauseTimerRef.current = null;
+      }
+    };
+  }, [maximizedChannelId, visibleChannels]);
+
   // Tab-Hidden GPU Hibernation: pause all YouTube decoders after a 2.5s hidden grace period,
   // and cleanly resume + snap to live edge + restore Solo Audio when returning to the tab.
   useEffect(() => {
     let hibernationTimer: number | null = null;
-    let isHibernated = false;
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -1010,7 +1248,7 @@ export function TVWallView({
         hibernationTimer = window.setTimeout(() => {
           hibernationTimer = null;
           if (document.visibilityState !== 'hidden') return;
-          isHibernated = true;
+          isHibernatedRef.current = true;
           iframeMapRef.current.forEach((iframe) => {
             sendYouTubeCommand(iframe, 'pauseVideo');
           });
@@ -1020,9 +1258,14 @@ export function TVWallView({
           window.clearTimeout(hibernationTimer);
           hibernationTimer = null;
         }
-        if (isHibernated) {
-          isHibernated = false;
+        if (isHibernatedRef.current) {
+          isHibernatedRef.current = false;
+          const maxId = maximizedRef.current;
+          if (maxId) {
+            pausedByMaximizeRef.current = true;
+          }
           iframeMapRef.current.forEach((iframe, chId) => {
+            if (maxId && chId !== maxId) return;
             sendYouTubeListening(iframe);
             sendYouTubeCommand(iframe, 'playVideo');
             sendYouTubeSeekToLive(iframe);
@@ -1050,7 +1293,9 @@ export function TVWallView({
   useEffect(() => {
     if (syncLiveNonce === lastHandledSyncNonceRef.current) return;
     lastHandledSyncNonceRef.current = syncLiveNonce;
-    iframeMapRef.current.forEach((iframe) => {
+    const maxId = maximizedRef.current;
+    iframeMapRef.current.forEach((iframe, chId) => {
+      if (maxId && chId !== maxId) return;
       sendYouTubeSeekToLive(iframe);
     });
   }, [syncLiveNonce]);
@@ -1084,28 +1329,12 @@ export function TVWallView({
 
   const handleSoloAudioClick = useCallback(
     (channelId: string) => {
-      if (soloAudioRef.current === channelId) {
-        onSoloAudioChange(null);
-        sendYouTubeCommand(iframeMapRef.current.get(channelId), 'mute');
-      } else {
-        onSoloAudioChange(channelId);
-        iframeMapRef.current.forEach((iframe, id) => {
-          if (id === channelId) {
-            sendYouTubeListening(iframe);
-            sendYouTubeCommand(iframe, 'unMute');
-            sendYouTubeVolume(iframe, wallVolumeRef.current);
-            sendYouTubeCommand(iframe, 'playVideo');
-          } else {
-            sendYouTubeCommand(iframe, 'mute');
-          }
-        });
-      }
+      const nextId = soloAudioRef.current === channelId ? null : channelId;
+      applySoloAudioSync(nextId);
+      onSoloAudioChange(nextId);
     },
-    [onSoloAudioChange],
+    [onSoloAudioChange, applySoloAudioSync],
   );
-
-  const maximizedRef = useRef(maximizedChannelId);
-  maximizedRef.current = maximizedChannelId;
 
   const handleToggleMaximize = useCallback(
     (channelId: string) => {
@@ -1167,8 +1396,8 @@ export function TVWallView({
   }, []);
 
   const containerHeightClass = isFullscreenWall
-    ? 'h-screen w-screen'
-    : 'h-[calc(100vh-64px)] w-full';
+    ? 'h-dvh w-screen'
+    : 'h-[calc(100dvh-var(--header-h,64px))] w-full';
 
   if (visibleChannels.length === 0) {
     return (
@@ -1195,15 +1424,20 @@ export function TVWallView({
   const pageEnd = pageStart + visibleChannels.length - 1;
   const isPaginatedPreset = wallPreset === 'auto' || wallPreset === 'focus';
   const isFocusMode = wallPreset === 'focus' && visibleChannels.length >= 2;
+  const isScrollableMode = wallLayout.isPortraitScrollable && !maximizedChannelId;
 
   return (
     <section
-      className={`relative ${containerHeightClass} overflow-hidden bg-[#1f2428] select-none`}
+      ref={wallSectionRef}
+      data-pointer-idle="false"
+      className={`relative ${containerHeightClass} ${
+        isScrollableMode ? 'touch-scroll overflow-y-auto overflow-x-hidden' : 'overflow-hidden'
+      } bg-[#1f2428] select-none`}
       aria-label="TV Wall Live Broadcast Multiviewer"
     >
       {/* Floating Fullscreen Exit + Page Controls in Fullscreen Wall mode */}
       {isFullscreenWall && (
-        <div className="pointer-events-none fixed right-4 top-3 z-50 flex items-center gap-2">
+        <div className="pointer-events-none fixed right-4 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-2">
           {isPaginatedPreset && totalWallPages > 1 && (
             <div
               className="pointer-events-auto inline-flex items-center rounded-full border border-white/20 bg-black/90 p-0.5 text-xs font-bold text-white"
@@ -1246,7 +1480,9 @@ export function TVWallView({
       <div
         ref={gridContainerRef}
         style={wallLayout.gridStyle}
-        className="grid h-full w-full gap-px bg-[#1f2428]"
+        className={`grid w-full gap-px bg-[#1f2428] ${
+          wallLayout.isPortraitScrollable ? 'min-h-full' : 'h-full'
+        }`}
       >
         {mountedChannels.map((channel) => {
           const visualIndex = visualIndexMap.get(channel.id) ?? 0;
@@ -1280,12 +1516,15 @@ export function TVWallView({
               isDropTarget={dragOverChannelId === channel.id && draggedChannelId !== channel.id}
               isDragging={isDragging}
               isPointerShielded={isPointerShielded}
+              isPortraitScrollable={wallLayout.isPortraitScrollable}
+              isFullscreenWall={isFullscreenWall}
               reloadNonce={tileReloadNonces[channel.id] ?? 0}
               onRegisterIframe={handleRegisterIframe}
               onSoloAudioClick={handleSoloAudioClick}
               onToggleMaximize={handleToggleMaximize}
               onPromoteToMainStage={onPromoteToMainStage}
               onRetryChannel={onRetryChannel}
+              onTouchRevealTile={handleTouchRevealTile}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}

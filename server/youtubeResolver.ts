@@ -387,7 +387,7 @@ function scoreStreamCandidate(
 ): number {
   let score = 0;
 
-  if (/24\s*[x×/]\s*7/i.test(title)) {
+  if (/24\s*[x\u00d7/]\s*7/i.test(title)) {
     score += 100;
   }
   if (
@@ -414,7 +414,7 @@ function scoreStreamCandidate(
 
   // Penalize hourly clips / bulletins unless marked as 24x7 stream
   if (
-    !/24\s*[x×/]\s*7/i.test(title) &&
+    !/24\s*[x\u00d7/]\s*7/i.test(title) &&
     /\b(headlines|morning news|afternoon news|evening news|night news|top \d+|bulletin|debate|shorts|am news|pm news)\b/i.test(
       title,
     )

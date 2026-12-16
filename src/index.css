@@ -15,10 +15,8 @@
     background-color: #000000;
     color: #ffffff;
     color-scheme: dark;
-  }
-
-  body {
-    overscroll-behavior: none;
+    overscroll-behavior-y: auto;
+    overflow-x: hidden;
   }
 
   button,
@@ -29,15 +27,37 @@
   }
 }
 
+/* Smooth momentum scrolling for mobile drawers, popovers & portrait TV Wall */
+.touch-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
 /* 120 FPS TV Wall & Feed compositing isolation */
 .wall-tile {
   contain: layout paint;
 }
 
 .wall-overlay {
-  will-change: opacity;
-  transform: translateZ(0);
   backface-visibility: hidden;
+}
+
+/* Auto-hide cursor, tile overlay, and YouTube iframe hover chrome when stationary for 2s */
+[data-pointer-idle="false"] .wall-tile[data-touch-revealed="true"] .wall-overlay {
+  opacity: 1;
+}
+
+[data-pointer-idle="true"] {
+  cursor: none;
+}
+
+[data-pointer-idle="true"] .wall-overlay {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+[data-pointer-idle="true"] .wall-tile iframe {
+  pointer-events: none !important;
 }
 
 .feed-row-idle {

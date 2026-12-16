@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Bookmark,
   Check,
@@ -19,7 +19,11 @@ import {
 import { ChannelAvatar } from './components/ChannelAvatar';
 import { FeedView } from './components/FeedView';
 import { ManageDrawer, type GroupActionResult } from './components/ManageDrawer';
-import { TVWallView, WALL_AUTO_PAGE_SIZE } from './components/TVWallView';
+import {
+  TVWallView,
+  WALL_AUTO_PAGE_SIZE,
+  type TVWallController,
+} from './components/TVWallView';
 import { DEFAULT_CHANNELS, mergeMissingDefaultChannels } from './data/defaultChannels';
 import {
   DEFAULT_CHANNEL_GROUPS,
@@ -52,6 +56,7 @@ const STORAGE_KEYS = {
   legacyWallChannelIdsV2: 'live_channels_wall_ids_v2',
   legacyWallChannelIdsV1: 'live_channels_wall_ids_v1',
   wallPresets: 'live_channels_wall_presets_v1',
+  resolvedSessionCache: 'live_channels_resolved_cache_v1',
 };
 
 const STARTER_WALL_PRESETS: SavedWallPreset[] = [
@@ -177,6 +182,40 @@ function loadInitialChannels(): { channels: NewsChannel[]; newlyAddedIds: string
   return { channels: DEFAULT_CHANNELS, newlyAddedIds: [] };
 }
 
+function loadInitialResolvedMap(channelList: NewsChannel[]): ResolvedLiveMap {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEYS.resolvedSessionCache);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    const validIds = new Set(channelList.map((c) => c.id));
+    const hydrated: ResolvedLiveMap = {};
+
+    for (const [chId, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!validIds.has(chId) || !entry || typeof entry !== 'object') continue;
+      const obj = entry as Record<string, unknown>;
+      const status = obj.status;
+      if (status !== 'live' && status !== 'fallback' && status !== 'offline') continue;
+      const videoId = typeof obj.videoId === 'string' && obj.videoId ? obj.videoId : null;
+      if (status === 'live' && !videoId) continue;
+
+      hydrated[chId] = {
+        status,
+        videoId,
+        title: typeof obj.title === 'string' ? obj.title : null,
+        viewersText: typeof obj.viewersText === 'string' ? obj.viewersText : null,
+        embedBlocked: Boolean(obj.embedBlocked),
+        resolvedAt: typeof obj.resolvedAt === 'number' ? obj.resolvedAt : null,
+      };
+    }
+
+    return hydrated;
+  } catch {
+    return {};
+  }
+}
+
 export default function App() {
   const initialBootstrapRef = useRef<{ channels: NewsChannel[]; newlyAddedIds: string[] } | null>(
     null,
@@ -238,14 +277,30 @@ export default function App() {
     return initialBootstrapRef.current!.channels.map((c) => c.id);
   });
 
-  // Server-side Zero-API Live Resolver state
-  const [resolvedMap, setResolvedMap] = useState<ResolvedLiveMap>({});
+  // Server-side Zero-API Live Resolver state (hydrated from sessionStorage for 0ms first-paint)
+  const [resolvedMap, setResolvedMap] = useState<ResolvedLiveMap>(() =>
+    loadInitialResolvedMap(initialBootstrapRef.current!.channels),
+  );
   const [isSyncingLive, setIsSyncingLive] = useState(false);
-  const resolvedMapRef = useRef<ResolvedLiveMap>({});
+  const resolvedMapRef = useRef<ResolvedLiveMap>(resolvedMap);
   const resolvingIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     resolvedMapRef.current = resolvedMap;
+    try {
+      const snapshot: ResolvedLiveMap = {};
+      for (const [id, entry] of Object.entries(resolvedMap)) {
+        if (
+          entry &&
+          (entry.status === 'live' || entry.status === 'fallback' || entry.status === 'offline')
+        ) {
+          snapshot[id] = entry;
+        }
+      }
+      sessionStorage.setItem(STORAGE_KEYS.resolvedSessionCache, JSON.stringify(snapshot));
+    } catch {
+      // Ignore storage quota or private browsing errors
+    }
   }, [resolvedMap]);
 
   // Feed View state
@@ -272,6 +327,29 @@ export default function App() {
   const [editingChannelId, setEditingChannelId] = useState<string | null>(null);
 
   const wallFilterRef = useRef<HTMLDivElement | null>(null);
+  const wallControllerRef = useRef<TVWallController | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState(64);
+
+  useEffect(() => {
+    if (isFullscreenWall) return;
+    const el = headerRef.current;
+    if (!el) return;
+
+    const updateHeight = () => {
+      const measured = Math.round(el.getBoundingClientRect().height);
+      if (measured > 0) {
+        setHeaderHeight((prev) => (Math.abs(prev - measured) >= 1 ? measured : prev));
+      }
+    };
+
+    updateHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isFullscreenWall, viewMode]);
 
   // Release volume pointer shield cleanly on global pointerup/cancel
   useEffect(() => {
@@ -613,11 +691,24 @@ export default function App() {
     }
   }, [viewMode, expandedChannelId, channels, resolveChannelsBatch]);
 
-  // Auto-resolve visible Feed View channels in background so live titles, viewer counts & offline badges load cleanly
+  // Auto-resolve visible Feed View channels in background reliably on view/category/source changes
+  const feedAutoResolveTargets = useMemo(() => {
+    if (activeCategory === 'All') return channels;
+    return channels.filter((ch) => ch.category === activeCategory);
+  }, [channels, activeCategory]);
+
+  const feedAutoResolveTargetsRef = useRef<NewsChannel[]>(feedAutoResolveTargets);
+  feedAutoResolveTargetsRef.current = feedAutoResolveTargets;
+
+  const feedAutoResolveSignature = useMemo(
+    () => feedAutoResolveTargets.map((ch) => `${ch.id}:${ch.sourceInput}`).join('|'),
+    [feedAutoResolveTargets],
+  );
+
   useEffect(() => {
-    if (viewMode !== 'feed' || visibleFeedChannels.length === 0) return;
-    void resolveChannelsBatch(visibleFeedChannels, { refresh: false });
-  }, [viewMode, activeCategory, channels.length, resolveChannelsBatch]);
+    if (viewMode !== 'feed' || feedAutoResolveTargetsRef.current.length === 0) return;
+    void resolveChannelsBatch(feedAutoResolveTargetsRef.current, { refresh: false });
+  }, [viewMode, feedAutoResolveSignature, resolveChannelsBatch]);
 
   // Silent 10-minute background live stream rotation check (only while tab is visible)
   const visibleTargetsRef = useRef<NewsChannel[]>([]);
@@ -728,19 +819,22 @@ export default function App() {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableElement(e.target)) return;
 
-      // 1–9: Toggle Solo Audio on visual box #1–#9 of active page
+      // 1–9: Toggle Solo Audio synchronously inside keydown user gesture window
       if (e.key >= '1' && e.key <= '9') {
         const slotIndex = Number(e.key) - 1;
         const targetChannel = visibleWallChannels[slotIndex];
         if (!targetChannel) return;
         e.preventDefault();
-        setSoloAudioChannelId((prev) => (prev === targetChannel.id ? null : targetChannel.id));
+        const nextSoloId = soloAudioChannelId === targetChannel.id ? null : targetChannel.id;
+        wallControllerRef.current?.applySoloAudioSync(nextSoloId);
+        setSoloAudioChannelId(nextSoloId);
         return;
       }
 
-      // M or 0: Mute all tiles at once
+      // M or 0: Mute all tiles synchronously inside keydown user gesture window
       if (e.key === 'm' || e.key === 'M' || e.key === '0') {
         e.preventDefault();
+        wallControllerRef.current?.applySoloAudioSync(null);
         setSoloAudioChannelId(null);
         return;
       }
@@ -1148,20 +1242,26 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen bg-black text-white ${
-        viewMode === 'wall' ? 'h-screen overflow-hidden' : ''
+      style={{ '--header-h': `${isFullscreenWall ? 0 : headerHeight}px` } as CSSProperties}
+      className={`min-h-dvh bg-black text-white ${
+        viewMode === 'wall' ? 'h-dvh overflow-hidden' : ''
       }`}
     >
-      {/* Top 64px Navigation Bar (Hidden completely in Fullscreen Wall mode) */}
+      {/* Top Adaptive Navigation Bar (Hidden completely in Fullscreen Wall mode) */}
       {!isFullscreenWall && (
-        <header className="sticky top-0 z-40 h-16 w-full border-b border-[#1f2428] bg-black/95 backdrop-blur-md">
+        <header
+          ref={headerRef}
+          className={`sticky top-0 z-40 w-full border-b border-[#1f2428] bg-black/95 pt-[env(safe-area-inset-top)] ${
+            viewMode === 'feed' ? 'backdrop-blur-md' : ''
+          }`}
+        >
           <div
-            className={`mx-auto flex h-full items-center justify-between gap-2.5 px-4 sm:px-5 ${
+            className={`mx-auto flex min-h-16 flex-wrap items-center justify-between gap-x-2 gap-y-2 py-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:flex-nowrap sm:gap-2.5 sm:pl-[max(1.25rem,env(safe-area-inset-left))] sm:pr-[max(1.25rem,env(safe-area-inset-right))] ${
               viewMode === 'feed' ? 'max-w-3xl' : 'max-w-full'
             }`}
           >
             {/* Left: Main Brand Title in Montserrat ExtraBold (800) */}
-            <h1 className="text-lg font-extrabold tracking-tight text-white sm:text-xl whitespace-nowrap shrink-0">
+            <h1 className="text-base font-extrabold tracking-tight text-white sm:text-xl whitespace-nowrap shrink-0">
               Live Channels
             </h1>
 
@@ -1176,14 +1276,15 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === 'feed'}
                 onClick={() => handleSwitchViewMode('feed')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] sm:px-3 ${
                   viewMode === 'feed'
                     ? 'bg-white text-black shadow-xs'
                     : 'text-[#8b949e] hover:text-white'
                 }`}
               >
                 <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Feed View</span>
+                <span className="sm:hidden">Feed</span>
+                <span className="hidden sm:inline">Feed View</span>
               </button>
 
               <button
@@ -1191,19 +1292,20 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === 'wall'}
                 onClick={() => handleSwitchViewMode('wall')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] sm:px-3 ${
                   viewMode === 'wall'
                     ? 'bg-[#f91880] text-white shadow-[0_0_16px_rgba(249,24,128,0.45)]'
                     : 'text-[#8b949e] hover:text-white'
                 }`}
               >
                 <Grid2x2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>TV Wall View</span>
+                <span className="sm:hidden">TV Wall</span>
+                <span className="hidden sm:inline">TV Wall View</span>
               </button>
             </div>
 
             {/* Right: Sync Live ↻ + Contextual TV Wall Controls + Manage */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2 shrink-0">
               {/* Sync Live ↻ button (Montserrat Bold, triggers ?refresh=1 + live-edge seek) */}
               <button
                 type="button"
@@ -1211,6 +1313,7 @@ export default function App() {
                 disabled={isSyncingLive}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1f2428] bg-[#0d0e11] px-2.5 text-xs font-bold text-white transition-colors hover:border-[#f91880] hover:bg-[#16181d] disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880]"
                 title="Force refresh live stream URLs and snap active streams to live edge"
+                aria-label="Sync Live"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 text-[#f91880] ${isSyncingLive ? 'animate-spin' : ''}`}
@@ -1360,7 +1463,7 @@ export default function App() {
                     </button>
 
                     {wallFilterOpen && (
-                      <div className="absolute right-0 top-11 z-50 w-80 overflow-hidden rounded-xl border border-[#26292e] bg-[#0b0c0e] shadow-[0_18px_48px_rgba(0,0,0,0.92)]">
+                      <div className="touch-scroll fixed inset-x-3 top-[calc(var(--header-h,64px)+0.5rem)] z-50 max-h-[calc(100dvh-var(--header-h,64px)-1rem)] overflow-y-auto rounded-xl border border-[#26292e] bg-[#0b0c0e] shadow-[0_18px_48px_rgba(0,0,0,0.92)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-80">
                         {/* Mobile/Tablet Preset Selector inside popover */}
                         <div className="border-b border-[#1f2428] p-2.5 lg:hidden">
                           <p className="mb-1.5 text-[11px] font-medium text-[#8b949e]">
@@ -1525,7 +1628,7 @@ export default function App() {
                         </div>
 
                         {/* Filtered Channel Checklist */}
-                        <div className="max-h-60 divide-y divide-[#1f2428]/70 overflow-y-auto">
+                        <div className="touch-scroll max-h-60 divide-y divide-[#1f2428]/70 overflow-y-auto">
                           {filteredWallDropdownChannels.length === 0 ? (
                             <div className="px-3 py-5 text-center text-xs font-medium text-[#8b949e]">
                               No channels in {wallCategoryFilter}.
@@ -1760,6 +1863,7 @@ export default function App() {
           wallScaleMode={wallScaleMode}
           wallVolume={wallVolume}
           isPointerShielded={isAdjustingVolume}
+          isWallFilterOpen={wallFilterOpen}
           wallPage={safeWallPage}
           totalWallPages={totalWallPages}
           onPageChange={handlePageChange}
@@ -1776,6 +1880,7 @@ export default function App() {
           onPromoteToMainStage={handlePromoteToMainStage}
           syncLiveNonce={syncLiveNonce}
           tileReloadNonces={tileReloadNonces}
+          controllerRef={wallControllerRef}
         />
       )}
 
