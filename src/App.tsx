@@ -145,6 +145,88 @@ function readStorageJson<T>(key: string, fallback: T): T {
   }
 }
 
+const pendingStorageWrites = new Map<string, () => void>();
+let flushListenerAttached = false;
+
+function ensureFlushListener(): void {
+  if (flushListenerAttached || typeof window === 'undefined') return;
+  flushListenerAttached = true;
+  const flushAll = () => {
+    pendingStorageWrites.forEach((writeFn, storageKey) => {
+      pendingStorageWrites.delete(storageKey);
+      writeFn();
+    });
+  };
+  window.addEventListener('pagehide', flushAll);
+}
+
+function useDebouncedStorageWrite(
+  storageKind: 'local' | 'session',
+  key: string,
+  getValue: () => unknown,
+  deps: readonly unknown[],
+  delayMs = 150,
+): void {
+  const isFirstRenderRef = useRef(true);
+  const getValueRef = useRef(getValue);
+  getValueRef.current = getValue;
+
+  useEffect(() => {
+    if (isFirstRenderRef.current) {
+      isFirstRenderRef.current = false;
+      return;
+    }
+
+    ensureFlushListener();
+    const compositeKey = `${storageKind}:${key}`;
+    let timerId: number | null = null;
+    let idleId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const commitWrite = () => {
+      pendingStorageWrites.delete(compositeKey);
+      try {
+        const serialized = JSON.stringify(getValueRef.current());
+        if (storageKind === 'session') {
+          sessionStorage.setItem(key, serialized);
+        } else {
+          localStorage.setItem(key, serialized);
+        }
+      } catch {
+        // Ignore storage quota or private browsing errors
+      }
+    };
+
+    pendingStorageWrites.set(compositeKey, commitWrite);
+
+    timerId = window.setTimeout(() => {
+      timerId = null;
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(
+          () => {
+            idleId = null;
+            commitWrite();
+          },
+          { timeout: 250 },
+        );
+      } else {
+        commitWrite();
+      }
+    }, delayMs);
+
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
 function loadInitialWallPresets(): SavedWallPreset[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.wallPresets);
@@ -287,9 +369,14 @@ export default function App() {
 
   useEffect(() => {
     resolvedMapRef.current = resolvedMap;
-    try {
+  }, [resolvedMap]);
+
+  useDebouncedStorageWrite(
+    'session',
+    STORAGE_KEYS.resolvedSessionCache,
+    () => {
       const snapshot: ResolvedLiveMap = {};
-      for (const [id, entry] of Object.entries(resolvedMap)) {
+      for (const [id, entry] of Object.entries(resolvedMapRef.current)) {
         if (
           entry &&
           (entry.status === 'live' || entry.status === 'fallback' || entry.status === 'offline')
@@ -297,11 +384,10 @@ export default function App() {
           snapshot[id] = entry;
         }
       }
-      sessionStorage.setItem(STORAGE_KEYS.resolvedSessionCache, JSON.stringify(snapshot));
-    } catch {
-      // Ignore storage quota or private browsing errors
-    }
-  }, [resolvedMap]);
+      return snapshot;
+    },
+    [resolvedMap],
+  );
 
   // Feed View state
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('All');
@@ -363,70 +449,15 @@ export default function App() {
     };
   }, [isAdjustingVolume]);
 
-  // Persist user preferences to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.channels, JSON.stringify(channels));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [channels]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.channelGroups, JSON.stringify(channelGroups));
-    } catch {
-      // Ignore
-    }
-  }, [channelGroups]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.viewMode, JSON.stringify(viewMode));
-    } catch {
-      // Ignore
-    }
-  }, [viewMode]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.wallPreset, JSON.stringify(wallPreset));
-    } catch {
-      // Ignore
-    }
-  }, [wallPreset]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.wallScaleMode, JSON.stringify(wallScaleMode));
-    } catch {
-      // Ignore
-    }
-  }, [wallScaleMode]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.wallVolume, JSON.stringify(wallVolume));
-    } catch {
-      // Ignore
-    }
-  }, [wallVolume]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.wallChannelIds, JSON.stringify(wallChannelIds));
-    } catch {
-      // Ignore
-    }
-  }, [wallChannelIds]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.wallPresets, JSON.stringify(savedWallPresets));
-    } catch {
-      // Ignore
-    }
-  }, [savedWallPresets]);
+  // Persist user preferences to localStorage (debounced 150ms + flushed on pagehide)
+  useDebouncedStorageWrite('local', STORAGE_KEYS.channels, () => channels, [channels]);
+  useDebouncedStorageWrite('local', STORAGE_KEYS.channelGroups, () => channelGroups, [channelGroups]);
+  useDebouncedStorageWrite('local', STORAGE_KEYS.viewMode, () => viewMode, [viewMode]);
+  useDebouncedStorageWrite('local', STORAGE_KEYS.wallPreset, () => wallPreset, [wallPreset]);
+  useDebouncedStorageWrite('local', STORAGE_KEYS.wallScaleMode, () => wallScaleMode, [wallScaleMode]);
+  useDebouncedStorageWrite('local', STORAGE_KEYS.wallVolume, () => wallVolume, [wallVolume]);
+  useDebouncedStorageWrite('local', STORAGE_KEYS.wallChannelIds, () => wallChannelIds, [wallChannelIds]);
+  useDebouncedStorageWrite('local', STORAGE_KEYS.wallPresets, () => savedWallPresets, [savedWallPresets]);
 
   /**
    * Resolves a list of channels via single-roundtrip `POST /api/resolve-live-batch`
@@ -1251,9 +1282,7 @@ export default function App() {
       {!isFullscreenWall && (
         <header
           ref={headerRef}
-          className={`sticky top-0 z-40 w-full border-b border-[#1f2428] bg-black/95 pt-[env(safe-area-inset-top)] ${
-            viewMode === 'feed' ? 'backdrop-blur-md' : ''
-          }`}
+          className="sticky top-0 z-40 w-full border-b border-[#1f2428] bg-black/95 pt-[env(safe-area-inset-top)]"
         >
           <div
             className={`mx-auto flex min-h-16 flex-wrap items-center justify-between gap-x-2 gap-y-2 py-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:flex-nowrap sm:gap-2.5 sm:pl-[max(1.25rem,env(safe-area-inset-left))] sm:pr-[max(1.25rem,env(safe-area-inset-right))] ${
@@ -1276,7 +1305,7 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === 'feed'}
                 onClick={() => handleSwitchViewMode('feed')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] sm:px-3 ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] sm:px-3 ${
                   viewMode === 'feed'
                     ? 'bg-white text-black shadow-xs'
                     : 'text-[#8b949e] hover:text-white'
@@ -1292,7 +1321,7 @@ export default function App() {
                 role="tab"
                 aria-selected={viewMode === 'wall'}
                 onClick={() => handleSwitchViewMode('wall')}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] sm:px-3 ${
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#f91880] sm:px-3 ${
                   viewMode === 'wall'
                     ? 'bg-[#f91880] text-white shadow-[0_0_16px_rgba(249,24,128,0.45)]'
                     : 'text-[#8b949e] hover:text-white'
@@ -1754,7 +1783,7 @@ export default function App() {
 
                     <div
                       role="tooltip"
-                      className="pointer-events-none invisible absolute right-0 top-11 z-50 w-72 rounded-xl border border-[#26292e] bg-[#0b0c0e] p-3 opacity-0 shadow-[0_18px_48px_rgba(0,0,0,0.92)] transition-all duration-150 group-hover/shortcuts:visible group-hover/shortcuts:opacity-100 group-focus-within/shortcuts:visible group-focus-within/shortcuts:opacity-100"
+                      className="pointer-events-none invisible absolute right-0 top-11 z-50 w-72 rounded-xl border border-[#26292e] bg-[#0b0c0e] p-3 opacity-0 shadow-[0_18px_48px_rgba(0,0,0,0.92)] transition-opacity duration-150 group-hover/shortcuts:visible group-hover/shortcuts:opacity-100 group-focus-within/shortcuts:visible group-focus-within/shortcuts:opacity-100"
                     >
                       <p className="mb-2 text-xs font-extrabold tracking-tight text-white">
                         TV Wall Shortcuts

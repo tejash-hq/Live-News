@@ -3,7 +3,7 @@
   "name": "Live Channels — Live News & TV Wall",
   "short_name": "Live Channels",
   "description": "Pitch-black live news stream dashboard and broadcast TV Wall multiviewer.",
-  "start_url": "/",
+  "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

@@ -60,6 +60,12 @@
   pointer-events: none !important;
 }
 
+[data-pwa="true"][data-pointer-idle="true"] .wall-fullscreen-controls,
+[data-pwa="true"][data-pointer-idle="true"] .wall-fullscreen-controls * {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 .feed-row-idle {
   content-visibility: auto;
   contain-intrinsic-size: 0 96px;

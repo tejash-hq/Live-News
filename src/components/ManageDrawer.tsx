@@ -27,6 +27,7 @@ import {
   type WallPreset,
 } from '../types/channel';
 import { fetchChannelMetaViaServer, parseYouTubeSource } from '../utils/youtube';
+import { useIsStandalonePWA } from '../utils/pwa';
 import { ChannelAvatar } from './ChannelAvatar';
 
 export interface SetupBackupPayload {
@@ -317,6 +318,9 @@ export function ManageDrawer({
   onResetDefaults,
   onImportSetup,
 }: ManageDrawerProps) {
+  const isPWA = useIsStandalonePWA();
+  const shouldAutoFocusPickerSearch = !isPWA;
+
   const defaultCategory = channelGroups[0] ?? DEFAULT_CHANNEL_GROUPS[0];
 
   const [formOpen, setFormOpen] = useState(false);
@@ -440,16 +444,19 @@ export function ManageDrawer({
     onAssignChannelsToGroup(pickerGroup, nextIds);
   }, [pickerGroup, onlyOneGroupLeft, pickerFilteredChannels, pickerMemberIds, onAssignChannelsToGroup]);
 
-  // Close "+" channel picker cleanly on genuine outside click or Escape (without closing the drawer)
+  // Close "+" channel picker cleanly on genuine outside click/touch or Escape (without closing the drawer)
   useEffect(() => {
     if (!pickerGroup) return;
 
-    const handleOutsideMouseDown = (e: MouseEvent) => {
+    const handleOutsidePress = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
       if (
-        groupsCardRef.current?.contains(target) ||
-        pickerPanelRef.current?.contains(target)
+        (groupsCardRef.current &&
+          (groupsCardRef.current.contains(target) || path.includes(groupsCardRef.current))) ||
+        (pickerPanelRef.current &&
+          (pickerPanelRef.current.contains(target) || path.includes(pickerPanelRef.current)))
       ) {
         return;
       }
@@ -466,10 +473,12 @@ export function ManageDrawer({
       }
     };
 
-    document.addEventListener('mousedown', handleOutsideMouseDown);
+    document.addEventListener('mousedown', handleOutsidePress);
+    document.addEventListener('touchstart', handleOutsidePress, { passive: true });
     window.addEventListener('keydown', handleEscapeCapture, true);
     return () => {
-      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      document.removeEventListener('mousedown', handleOutsidePress);
+      document.removeEventListener('touchstart', handleOutsidePress);
       window.removeEventListener('keydown', handleEscapeCapture, true);
     };
   }, [pickerGroup]);
@@ -938,7 +947,7 @@ export function ManageDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-black/85"
       role="dialog"
       aria-modal="true"
       aria-label="Manage Channels"
@@ -1036,7 +1045,9 @@ export function ManageDrawer({
                 <div>
                   <p className="text-xs font-extrabold text-white">Channel Groups</p>
                   <p className="text-[11px] font-medium text-[#8b949e]">
-                    Hover any group to assign channels, rename, or delete
+                    {isPWA
+                      ? 'Tap a group name to rename, or use +, edit, and delete'
+                      : 'Hover any group to assign channels, rename, or delete'}
                   </p>
                 </div>
                 <span className="text-[11px] font-bold tabular-nums text-[#8b949e]">
@@ -1044,11 +1055,16 @@ export function ManageDrawer({
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2">
+              <div
+                className={`mt-3 grid gap-2 ${
+                  isPWA ? 'grid-cols-1 min-[440px]:grid-cols-2' : 'grid-cols-2'
+                }`}
+              >
                 {channelGroups.map((group) => {
                   const count = channelCountByGroup.get(group) ?? 0;
                   const isRenaming = renamingGroup === group;
                   const isPickerOpen = pickerGroup === group;
+                  const actionBtnSizeClass = isPWA ? 'h-7 w-7' : 'h-5 w-5';
 
                   if (isRenaming) {
                     return (
@@ -1058,7 +1074,9 @@ export function ManageDrawer({
                           e.preventDefault();
                           handleCommitRenameGroup(group);
                         }}
-                        className="flex h-9 min-w-0 items-center justify-between gap-1 rounded-xl border border-[#f91880] bg-[#0d0e11] px-2.5"
+                        className={`flex min-w-0 items-center justify-between gap-1 rounded-xl border border-[#f91880] bg-[#0d0e11] px-2.5 ${
+                          isPWA ? 'min-h-10 py-1' : 'h-9'
+                        }`}
                       >
                         <input
                           type="text"
@@ -1072,7 +1090,7 @@ export function ManageDrawer({
                         <div className="flex shrink-0 items-center gap-0.5">
                           <button
                             type="submit"
-                            className="inline-flex h-5 w-5 items-center justify-center rounded-full text-emerald-400 transition-colors hover:bg-white/10"
+                            className={`inline-flex ${actionBtnSizeClass} items-center justify-center rounded-full text-emerald-400 transition-colors hover:bg-white/10`}
                             title="Save group name"
                             aria-label="Save renamed group"
                           >
@@ -1084,7 +1102,7 @@ export function ManageDrawer({
                               setRenamingGroup(null);
                               setRenameDraft('');
                             }}
-                            className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[#8b949e] transition-colors hover:bg-white/10 hover:text-white"
+                            className={`inline-flex ${actionBtnSizeClass} items-center justify-center rounded-full text-[#8b949e] transition-colors hover:bg-white/10 hover:text-white`}
                             title="Cancel rename"
                             aria-label="Cancel rename"
                           >
@@ -1095,25 +1113,74 @@ export function ManageDrawer({
                     );
                   }
 
+                  const startRenameGroup = () => {
+                    setRenamingGroup(group);
+                    setRenameDraft(group);
+                    setGroupFeedback(null);
+                    setPickerGroup(null);
+                  };
+
+                  const toggleGroupPicker = () => {
+                    setGroupFeedback(null);
+                    setRenamingGroup(null);
+                    if (isPickerOpen) {
+                      setPickerGroup(null);
+                      setPickerSearch('');
+                    } else {
+                      setPickerGroup(group);
+                      setPickerSearch('');
+                    }
+                  };
+
                   return (
                     <div
                       key={group}
-                      className={`group/pill flex h-9 min-w-0 items-center justify-between gap-2 rounded-xl border px-3 text-xs font-bold text-white transition-colors duration-150 ${
+                      className={`group/pill flex min-w-0 items-center justify-between gap-2 rounded-xl border px-3 text-xs font-bold text-white transition-colors duration-150 ${
+                        isPWA ? 'min-h-10 py-1' : 'h-9'
+                      } ${
                         isPickerOpen
                           ? 'border-[#f91880] bg-[#160a12]'
                           : 'border-[#26292e] bg-[#0d0e11] hover:border-[#f91880]/70'
                       }`}
                     >
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-xs font-bold text-white">{group}</span>
-                        <span className="shrink-0 text-xs font-bold tabular-nums text-[#ff6bb0]">
-                          ({count})
+                      {isPWA ? (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startRenameGroup();
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              startRenameGroup();
+                            }
+                          }}
+                          title={`Tap to rename ${group}`}
+                          aria-label={`Rename ${group} (${count} channels)`}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded py-1 focus-visible:outline-2 focus-visible:outline-[#f91880]"
+                        >
+                          <span className="truncate text-xs font-bold text-white">{group}</span>
+                          <span className="shrink-0 text-xs font-bold tabular-nums text-[#ff6bb0]">
+                            ({count})
+                          </span>
                         </span>
-                      </span>
+                      ) : (
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-white">{group}</span>
+                          <span className="shrink-0 text-xs font-bold tabular-nums text-[#ff6bb0]">
+                            ({count})
+                          </span>
+                        </span>
+                      )}
 
                       <span
-                        className={`flex shrink-0 items-center gap-0.5 transition-opacity duration-150 ${
-                          isPickerOpen
+                        className={`flex shrink-0 items-center ${
+                          isPWA ? 'gap-1' : 'gap-0.5'
+                        } transition-opacity duration-150 ${
+                          isPWA || isPickerOpen
                             ? 'pointer-events-auto opacity-100'
                             : 'pointer-events-none opacity-0 group-hover/pill:pointer-events-auto group-hover/pill:opacity-100 group-focus-within/pill:pointer-events-auto group-focus-within/pill:opacity-100'
                         }`}
@@ -1123,17 +1190,9 @@ export function ManageDrawer({
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setGroupFeedback(null);
-                            setRenamingGroup(null);
-                            if (isPickerOpen) {
-                              setPickerGroup(null);
-                              setPickerSearch('');
-                            } else {
-                              setPickerGroup(group);
-                              setPickerSearch('');
-                            }
+                            toggleGroupPicker();
                           }}
-                          className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10 ${
+                          className={`inline-flex ${actionBtnSizeClass} shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/10 ${
                             isPickerOpen
                               ? 'text-[#f91880]'
                               : 'text-[#8b949e] hover:text-[#f91880]'
@@ -1150,11 +1209,9 @@ export function ManageDrawer({
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setRenamingGroup(group);
-                            setRenameDraft(group);
-                            setGroupFeedback(null);
+                            startRenameGroup();
                           }}
-                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[#8b949e] transition-colors hover:bg-white/10 hover:text-white"
+                          className={`inline-flex ${actionBtnSizeClass} shrink-0 items-center justify-center rounded-full text-[#8b949e] transition-colors hover:bg-white/10 hover:text-white`}
                           title={`Rename ${group}`}
                           aria-label={`Rename ${group}`}
                         >
@@ -1169,7 +1226,7 @@ export function ManageDrawer({
                             e.stopPropagation();
                             handleDeleteGroupClick(group);
                           }}
-                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[#8b949e] transition-colors hover:bg-rose-500/15 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-[#8b949e]"
+                          className={`inline-flex ${actionBtnSizeClass} shrink-0 items-center justify-center rounded-full text-[#8b949e] transition-colors hover:bg-rose-500/15 hover:text-rose-400 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-[#8b949e]`}
                           title={
                             onlyOneGroupLeft
                               ? 'At least one group is required'
@@ -1277,7 +1334,7 @@ export function ManageDrawer({
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) => setPickerSearch(e.target.value)}
                         placeholder="Filter channels…"
-                        autoFocus
+                        autoFocus={shouldAutoFocusPickerSearch}
                         aria-label={`Filter channels to assign to ${pickerGroup}`}
                         className="h-8 w-full rounded-lg border border-[#26292e] bg-black pl-8 pr-7 text-xs font-medium text-white placeholder-[#6e7681] outline-none transition-colors focus:border-[#f91880]"
                       />

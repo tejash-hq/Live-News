@@ -127,7 +127,7 @@ export const InlinePlayerCard = memo(function InlinePlayerCard({
 
   return (
     <div
-      className="mt-3 overflow-hidden rounded-2xl border border-[#26292e] bg-[#0b0c0e] shadow-[0_16px_48px_rgba(0,0,0,0.85)] transition-all duration-200"
+      className="mt-3 overflow-hidden rounded-2xl border border-[#26292e] bg-[#0b0c0e] shadow-[0_16px_48px_rgba(0,0,0,0.85)] transition-opacity duration-200"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Top Dark Card Header Bar (matching Screenshot 2) */}

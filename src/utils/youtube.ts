@@ -257,11 +257,20 @@ function normalizeServerResolveResult(
   };
 }
 
+const inFlightSingleResolves = new Map<string, Promise<ServerResolveResult>>();
+const inFlightBatchResolves = new Map<string, Promise<ServerBatchResolveResponse>>();
+
 export async function resolveLiveViaServer(
   channelIdOrHandle: string,
   channelName: string,
   refresh = false,
 ): Promise<ServerResolveResult> {
+  const dedupeKey = `${channelIdOrHandle.trim().toLowerCase()}::${refresh ? '1' : '0'}`;
+  const existing = inFlightSingleResolves.get(dedupeKey);
+  if (existing) {
+    return existing;
+  }
+
   const params = new URLSearchParams({
     channelId: channelIdOrHandle,
     channelName,
@@ -270,16 +279,23 @@ export async function resolveLiveViaServer(
     params.set('refresh', '1');
   }
 
-  try {
-    const res = await fetch(`/api/resolve-live?${params.toString()}`);
-    if (!res.ok) {
+  const promise = (async () => {
+    try {
+      const res = await fetch(`/api/resolve-live?${params.toString()}`);
+      if (!res.ok) {
+        return createBlockedClientResult();
+      }
+      const data = (await res.json()) as Partial<ServerResolveResult>;
+      return normalizeServerResolveResult(data);
+    } catch {
       return createBlockedClientResult();
     }
-    const data = (await res.json()) as Partial<ServerResolveResult>;
-    return normalizeServerResolveResult(data);
-  } catch {
-    return createBlockedClientResult();
-  }
+  })().finally(() => {
+    inFlightSingleResolves.delete(dedupeKey);
+  });
+
+  inFlightSingleResolves.set(dedupeKey, promise);
+  return promise;
 }
 
 /**
@@ -291,27 +307,56 @@ export async function resolveLiveBatchViaServer(
 ): Promise<ServerBatchResolveResponse> {
   if (items.length === 0) return { ok: true, results: {} };
 
-  try {
-    const res = await fetch('/api/resolve-live-batch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items, refresh }),
-    });
-    if (!res.ok) return { ok: false, results: {} };
-    const body = (await res.json()) as {
-      results?: Record<string, Partial<ServerResolveResult>>;
-    };
-    const normalized: Record<string, ServerResolveResult> = {};
-    if (body?.results && typeof body.results === 'object') {
-      for (const [key, value] of Object.entries(body.results)) {
-        normalized[key] = normalizeServerResolveResult(value);
-      }
-      return { ok: true, results: normalized };
-    }
-    return { ok: false, results: {} };
-  } catch {
-    return { ok: false, results: {} };
+  const uniqueItems: Array<{ channelId: string; channelName: string }> = [];
+  const seenLower = new Set<string>();
+  for (const item of items) {
+    const trimmedId = item.channelId.trim();
+    const lower = trimmedId.toLowerCase();
+    if (!trimmedId || seenLower.has(lower)) continue;
+    seenLower.add(lower);
+    uniqueItems.push({ channelId: trimmedId, channelName: item.channelName });
   }
+  if (uniqueItems.length === 0) return { ok: true, results: {} };
+
+  const batchKey = `${Array.from(seenLower).sort().join(',')}::${refresh ? '1' : '0'}`;
+  const existingBatch = inFlightBatchResolves.get(batchKey);
+  if (existingBatch) {
+    return existingBatch;
+  }
+
+  const promise = (async () => {
+    try {
+      const res = await fetch('/api/resolve-live-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: uniqueItems, refresh }),
+      });
+      if (!res.ok) return { ok: false, results: {} };
+      const body = (await res.json()) as {
+        results?: Record<string, Partial<ServerResolveResult>>;
+      };
+      const normalized: Record<string, ServerResolveResult> = {};
+      if (body?.results && typeof body.results === 'object') {
+        for (const [key, value] of Object.entries(body.results)) {
+          const normVal = normalizeServerResolveResult(value);
+          normalized[key] = normVal;
+          const lowerKey = key.toLowerCase();
+          if (!(lowerKey in normalized)) {
+            normalized[lowerKey] = normVal;
+          }
+        }
+        return { ok: true, results: normalized };
+      }
+      return { ok: false, results: {} };
+    } catch {
+      return { ok: false, results: {} };
+    }
+  })().finally(() => {
+    inFlightBatchResolves.delete(batchKey);
+  });
+
+  inFlightBatchResolves.set(batchKey, promise);
+  return promise;
 }
 
 /**

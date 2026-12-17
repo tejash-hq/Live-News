@@ -73,7 +73,7 @@ const FeedChannelRow = memo(function FeedChannelRow({
                   e.stopPropagation();
                   onEditChannel(channel.id);
                 }}
-                className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-full text-[#8b949e] opacity-0 transition-all hover:bg-white/10 hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
+                className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-full text-[#8b949e] opacity-0 transition-[opacity,background-color,color] hover:bg-white/10 hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
                 title={`Edit ${channel.name} URL`}
                 aria-label={`Edit ${channel.name} live URL`}
               >
@@ -128,7 +128,7 @@ const FeedChannelRow = memo(function FeedChannelRow({
               </div>
             ) : (
               <div
-                className={`live-pill-glow inline-flex items-center gap-2 rounded-full border-[1.5px] bg-[#0d080c] px-3 py-1.5 transition-all duration-150 ${
+                className={`live-pill-glow inline-flex items-center gap-2 rounded-full border-[1.5px] bg-[#0d080c] px-3 py-1.5 transition-colors duration-150 ${
                   isExpanded ? 'bg-[#f91880]/15' : ''
                 }`}
               >

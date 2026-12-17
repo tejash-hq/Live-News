@@ -33,6 +33,7 @@ import {
   sendYouTubeSeekToLive,
   sendYouTubeVolume,
 } from '../utils/youtube';
+import { useIsStandalonePWA } from '../utils/pwa';
 import { ChannelAvatar } from './ChannelAvatar';
 
 export const WALL_AUTO_PAGE_SIZE = 12;
@@ -923,6 +924,7 @@ export function TVWallView({
   tileReloadNonces,
   controllerRef,
 }: TVWallViewProps) {
+  const isPWA = useIsStandalonePWA();
   const iframeMapRef = useRef<Map<string, HTMLIFrameElement>>(new Map());
   const wallSectionRef = useRef<HTMLElement | null>(null);
   const gridContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1021,13 +1023,15 @@ export function TVWallView({
   const pausedByMaximizeRef = useRef(false);
   const maximizePauseTimerRef = useRef<number | null>(null);
 
-  // Zero-Re-Render 2.0s Idle Cursor & YouTube Hover Chrome Auto-Hide
+  // Zero-Re-Render 2.0s Idle Cursor, YouTube Hover Chrome & PWA Fullscreen Controls Auto-Hide
   const idleTimerRef = useRef<number | null>(null);
+  const lastTimerResetRef = useRef<number>(0);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
   const isWallFilterOpenRef = useRef(isWallFilterOpen);
   isWallFilterOpenRef.current = isWallFilterOpen;
+  const hasVisibleChannels = visibleChannels.length > 0;
 
   const setIdleDataset = useCallback((idle: boolean) => {
     const section = wallSectionRef.current;
@@ -1047,30 +1051,45 @@ export function TVWallView({
     }
   }, []);
 
-  const scheduleIdleTimeout = useCallback(() => {
-    if (idleTimerRef.current !== null) {
-      window.clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = null;
-    }
-    if (isDraggingRef.current || isWallFilterOpenRef.current) return;
-    idleTimerRef.current = window.setTimeout(() => {
-      idleTimerRef.current = null;
-      if (isDraggingRef.current || isWallFilterOpenRef.current) return;
-      setIdleDataset(true);
-    }, 2000);
-  }, [setIdleDataset]);
+  const scheduleIdleTimeout = useCallback(
+    (forceReset = false) => {
+      if (isDraggingRef.current || isWallFilterOpenRef.current) {
+        if (idleTimerRef.current !== null) {
+          window.clearTimeout(idleTimerRef.current);
+          idleTimerRef.current = null;
+        }
+        return;
+      }
+      const now = performance.now();
+      if (!forceReset && idleTimerRef.current !== null && now - lastTimerResetRef.current < 120) {
+        return;
+      }
+      lastTimerResetRef.current = now;
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+      }
+      idleTimerRef.current = window.setTimeout(() => {
+        idleTimerRef.current = null;
+        if (isDraggingRef.current || isWallFilterOpenRef.current) return;
+        setIdleDataset(true);
+      }, 2000);
+    },
+    [setIdleDataset],
+  );
 
   const wakePointer = useCallback(() => {
+    const section = wallSectionRef.current;
+    const wasIdle = section?.dataset.pointerIdle === 'true';
     setIdleDataset(false);
-    scheduleIdleTimeout();
+    scheduleIdleTimeout(wasIdle);
   }, [setIdleDataset, scheduleIdleTimeout]);
 
   useEffect(() => {
     const section = wallSectionRef.current;
-    if (!section) return;
+    if (!section || !hasVisibleChannels) return;
 
     section.dataset.pointerIdle = 'false';
-    scheduleIdleTimeout();
+    scheduleIdleTimeout(true);
 
     const handlePointerMove = (e: PointerEvent) => {
       const prev = lastPointerPosRef.current;
@@ -1096,18 +1115,21 @@ export function TVWallView({
       setIdleDataset(true);
     };
 
-    section.addEventListener('pointermove', handlePointerMove, { passive: true });
-    section.addEventListener('pointerdown', handleActivity, { passive: true });
-    section.addEventListener('wheel', handleActivity, { passive: true });
-    section.addEventListener('touchstart', handleActivity, { passive: true });
+    const listenTarget: Window | HTMLElement = isFullscreenWall && isPWA ? window : section;
+    listenTarget.addEventListener('pointermove', handlePointerMove as EventListener, {
+      passive: true,
+    });
+    listenTarget.addEventListener('pointerdown', handleActivity, { passive: true });
+    listenTarget.addEventListener('wheel', handleActivity, { passive: true });
+    listenTarget.addEventListener('touchstart', handleActivity, { passive: true });
     window.addEventListener('keydown', handleActivity, { passive: true });
     document.addEventListener('mouseleave', handleDocumentMouseLeave);
 
     return () => {
-      section.removeEventListener('pointermove', handlePointerMove);
-      section.removeEventListener('pointerdown', handleActivity);
-      section.removeEventListener('wheel', handleActivity);
-      section.removeEventListener('touchstart', handleActivity);
+      listenTarget.removeEventListener('pointermove', handlePointerMove as EventListener);
+      listenTarget.removeEventListener('pointerdown', handleActivity);
+      listenTarget.removeEventListener('wheel', handleActivity);
+      listenTarget.removeEventListener('touchstart', handleActivity);
       window.removeEventListener('keydown', handleActivity);
       document.removeEventListener('mouseleave', handleDocumentMouseLeave);
       if (idleTimerRef.current !== null) {
@@ -1115,7 +1137,7 @@ export function TVWallView({
         idleTimerRef.current = null;
       }
     };
-  }, [scheduleIdleTimeout, setIdleDataset, wakePointer]);
+  }, [hasVisibleChannels, isFullscreenWall, isPWA, scheduleIdleTimeout, setIdleDataset, wakePointer]);
 
   useEffect(() => {
     if (isDragging || isWallFilterOpen) {
@@ -1125,7 +1147,7 @@ export function TVWallView({
       }
       setIdleDataset(false);
     } else {
-      scheduleIdleTimeout();
+      scheduleIdleTimeout(true);
     }
   }, [isDragging, isWallFilterOpen, setIdleDataset, scheduleIdleTimeout]);
 
@@ -1209,7 +1231,7 @@ export function TVWallView({
             sendYouTubeCommand(iframe, 'pauseVideo');
           }
         });
-      }, 300);
+      }, 250);
     } else if (pausedByMaximizeRef.current) {
       pausedByMaximizeRef.current = false;
       if (!isHibernatedRef.current) {
@@ -1430,6 +1452,7 @@ export function TVWallView({
     <section
       ref={wallSectionRef}
       data-pointer-idle="false"
+      data-pwa={isPWA ? 'true' : 'false'}
       className={`relative ${containerHeightClass} ${
         isScrollableMode ? 'touch-scroll overflow-y-auto overflow-x-hidden' : 'overflow-hidden'
       } bg-[#1f2428] select-none`}
@@ -1437,7 +1460,11 @@ export function TVWallView({
     >
       {/* Floating Fullscreen Exit + Page Controls in Fullscreen Wall mode */}
       {isFullscreenWall && (
-        <div className="pointer-events-none fixed right-4 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-2">
+        <div
+          className={`pointer-events-none fixed right-4 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-2 ${
+            isPWA ? 'wall-fullscreen-controls transition-opacity duration-200' : ''
+          }`}
+        >
           {isPaginatedPreset && totalWallPages > 1 && (
             <div
               className="pointer-events-auto inline-flex items-center rounded-full border border-white/20 bg-black/90 p-0.5 text-xs font-bold text-white"
