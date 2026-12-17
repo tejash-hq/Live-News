@@ -51,7 +51,8 @@
   cursor: none;
 }
 
-[data-pointer-idle="true"] .wall-overlay {
+[data-pointer-idle="true"] .wall-overlay,
+[data-pointer-idle="true"] .wall-overlay * {
   opacity: 0 !important;
   pointer-events: none !important;
 }
@@ -60,8 +61,8 @@
   pointer-events: none !important;
 }
 
-[data-pwa="true"][data-pointer-idle="true"] .wall-fullscreen-controls,
-[data-pwa="true"][data-pointer-idle="true"] .wall-fullscreen-controls * {
+[data-pointer-idle="true"] .wall-fullscreen-controls,
+[data-pointer-idle="true"] .wall-fullscreen-controls * {
   opacity: 0 !important;
   pointer-events: none !important;
 }

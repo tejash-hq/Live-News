@@ -65,6 +65,10 @@ function detectStandalonePWA(): boolean {
   return hasStandaloneSessionFlag();
 }
 
+if (typeof window !== 'undefined') {
+  detectStandalonePWA();
+}
+
 export function useIsStandalonePWA(): boolean {
   const [isStandalonePWA, setIsStandalonePWA] = useState<boolean>(() => detectStandalonePWA());
 

@@ -397,7 +397,6 @@ interface TVWallTileProps {
   isBeingDragged: boolean;
   isDropTarget: boolean;
   isDragging: boolean;
-  isPointerShielded: boolean;
   isPortraitScrollable: boolean;
   isFullscreenWall: boolean;
   reloadNonce: number;
@@ -428,7 +427,6 @@ const TVWallTile = memo(function TVWallTile({
   isBeingDragged,
   isDropTarget,
   isDragging,
-  isPointerShielded,
   isPortraitScrollable,
   isFullscreenWall,
   reloadNonce,
@@ -579,8 +577,6 @@ const TVWallTile = memo(function TVWallTile({
     [fillScale],
   );
 
-  const blockIframePointer = isDragging || isPointerShielded;
-
   const maximizedTilePositionClass = isMaximized
     ? isPortraitScrollable
       ? isFullscreenWall
@@ -726,9 +722,7 @@ const TVWallTile = memo(function TVWallTile({
           onLoad={handleIframeLoad}
           title={`${channel.name} TV Wall live feed`}
           style={iframeScaleStyle}
-          className={`h-full w-full origin-center border-0 ${
-            blockIframePointer ? 'pointer-events-none' : ''
-          }`}
+          className="h-full w-full origin-center border-0 pointer-events-none"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           allowFullScreen
           referrerPolicy="strict-origin-when-cross-origin"
@@ -904,7 +898,7 @@ export function TVWallView({
   wallPreset,
   wallScaleMode,
   wallVolume,
-  isPointerShielded,
+  isPointerShielded: _isPointerShielded,
   isWallFilterOpen = false,
   wallPage,
   totalWallPages,
@@ -1023,8 +1017,9 @@ export function TVWallView({
   const pausedByMaximizeRef = useRef(false);
   const maximizePauseTimerRef = useRef<number | null>(null);
 
-  // Zero-Re-Render 2.0s Idle Cursor, YouTube Hover Chrome & PWA Fullscreen Controls Auto-Hide
+  // Zero-Re-Render 2.0s Idle Cursor, YouTube Hover Chrome & Fullscreen Controls Auto-Hide
   const idleTimerRef = useRef<number | null>(null);
+  const idleEnteredAtRef = useRef<number>(0);
   const lastTimerResetRef = useRef<number>(0);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const isDraggingRef = useRef(isDragging);
@@ -1039,6 +1034,9 @@ export function TVWallView({
     const nextVal = idle ? 'true' : 'false';
     if (section.dataset.pointerIdle !== nextVal) {
       section.dataset.pointerIdle = nextVal;
+      if (idle) {
+        idleEnteredAtRef.current = performance.now();
+      }
     }
     if (idle) {
       const activeEl = document.activeElement;
@@ -1091,14 +1089,32 @@ export function TVWallView({
     section.dataset.pointerIdle = 'false';
     scheduleIdleTimeout(true);
 
+    const handlePointerEnter = (e: PointerEvent) => {
+      lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
       const prev = lastPointerPosRef.current;
       const dx = prev ? Math.abs(e.clientX - prev.x) : 999;
       const dy = prev ? Math.abs(e.clientY - prev.y) : 999;
+      lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+
       if (e.movementX === 0 && e.movementY === 0 && dx <= 2 && dy <= 2) {
         return;
       }
-      lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+
+      if (
+        section.dataset.pointerIdle === 'true' &&
+        performance.now() - idleEnteredAtRef.current < 80
+      ) {
+        const movedEnough = prev
+          ? dx > 6 || dy > 6
+          : Math.abs(e.movementX) > 2 || Math.abs(e.movementY) > 2;
+        if (!movedEnough) {
+          return;
+        }
+      }
+
       wakePointer();
     };
 
@@ -1115,21 +1131,20 @@ export function TVWallView({
       setIdleDataset(true);
     };
 
-    const listenTarget: Window | HTMLElement = isFullscreenWall && isPWA ? window : section;
-    listenTarget.addEventListener('pointermove', handlePointerMove as EventListener, {
-      passive: true,
-    });
-    listenTarget.addEventListener('pointerdown', handleActivity, { passive: true });
-    listenTarget.addEventListener('wheel', handleActivity, { passive: true });
-    listenTarget.addEventListener('touchstart', handleActivity, { passive: true });
+    section.addEventListener('pointerenter', handlePointerEnter, { passive: true });
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('wheel', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
     window.addEventListener('keydown', handleActivity, { passive: true });
     document.addEventListener('mouseleave', handleDocumentMouseLeave);
 
     return () => {
-      listenTarget.removeEventListener('pointermove', handlePointerMove as EventListener);
-      listenTarget.removeEventListener('pointerdown', handleActivity);
-      listenTarget.removeEventListener('wheel', handleActivity);
-      listenTarget.removeEventListener('touchstart', handleActivity);
+      section.removeEventListener('pointerenter', handlePointerEnter);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('wheel', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
       window.removeEventListener('keydown', handleActivity);
       document.removeEventListener('mouseleave', handleDocumentMouseLeave);
       if (idleTimerRef.current !== null) {
@@ -1137,7 +1152,7 @@ export function TVWallView({
         idleTimerRef.current = null;
       }
     };
-  }, [hasVisibleChannels, isFullscreenWall, isPWA, scheduleIdleTimeout, setIdleDataset, wakePointer]);
+  }, [hasVisibleChannels, scheduleIdleTimeout, setIdleDataset, wakePointer]);
 
   useEffect(() => {
     if (isDragging || isWallFilterOpen) {
@@ -1460,11 +1475,7 @@ export function TVWallView({
     >
       {/* Floating Fullscreen Exit + Page Controls in Fullscreen Wall mode */}
       {isFullscreenWall && (
-        <div
-          className={`pointer-events-none fixed right-4 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-2 ${
-            isPWA ? 'wall-fullscreen-controls transition-opacity duration-200' : ''
-          }`}
-        >
+        <div className="wall-fullscreen-controls pointer-events-none fixed right-4 top-[max(0.75rem,env(safe-area-inset-top))] z-50 flex items-center gap-2 transition-opacity duration-200">
           {isPaginatedPreset && totalWallPages > 1 && (
             <div
               className="pointer-events-auto inline-flex items-center rounded-full border border-white/20 bg-black/90 p-0.5 text-xs font-bold text-white"
@@ -1542,7 +1553,6 @@ export function TVWallView({
               isBeingDragged={draggedChannelId === channel.id}
               isDropTarget={dragOverChannelId === channel.id && draggedChannelId !== channel.id}
               isDragging={isDragging}
-              isPointerShielded={isPointerShielded}
               isPortraitScrollable={wallLayout.isPortraitScrollable}
               isFullscreenWall={isFullscreenWall}
               reloadNonce={tileReloadNonces[channel.id] ?? 0}
